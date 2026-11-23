@@ -448,6 +448,10 @@ UnsignedInt INI::load( AsciiString filename, INILoadType loadType, Xfer *pXfer )
 				INIBlockParse parse = findBlockParse(token);
 				if (parse)
 				{
+					// GeneralsX @bugfix OmO 22/11/2026 Stable copy of the block name. token points into
+					// m_buffer, which the block parser overwrites line by line, so once an exception
+					// reaches the handlers below it no longer holds the block name.
+					const AsciiString blockName(token);
 					#ifdef DEBUG_CRASHING
 					static_assert(ARRAY_SIZE(m_curBlockStart) >= ARRAY_SIZE(m_buffer), "Incorrect array size");
 					strcpy(m_curBlockStart, m_buffer);
@@ -456,31 +460,68 @@ UnsignedInt INI::load( AsciiString filename, INILoadType loadType, Xfer *pXfer )
 						(*parse)( this );
 
 					}
+					// GeneralsX @bugfix OmO 22/11/2026 Keep the precise message. A field
+					// parser deeper in this same call already throws an INIException naming the
+					// file, line and field. The handlers below caught it with catch (...) and
+					// replaced it with a message built from the block's first line, which the
+					// reader already knew. Let it through unchanged; only exceptions that carry
+					// no detail are wrapped. Ported from MYSOREZ/GeneralsZH-Android-Port@082983fe.
+					catch (const INIException&) {
+						throw;
+					}
 #if defined(__ANDROID__)
 					// GeneralsX @feature android-port 06/07/2026 Log the *actual*
 					// exception type + what() before wrapping it, so logcat shows
 					// the true root cause instead of the generic message.
 					catch (const std::exception& ex) {
-						GX_INI_LOG("INI BLOCK FAILED: block='%s' file='%s' line='%s' excType='%s' what='%s'",
-							token, m_filename.str(), currentLine.str(),
+						// GeneralsX @tweak OmO 22/11/2026 Name the block from the stable copy and report the
+						// line the parser had reached, not only the block's first line.
+						GX_INI_LOG("INI BLOCK FAILED: block='%s' file='%s' blockLine='%s' failedAtLine=%u excType='%s' what='%s'",
+							blockName.str(), m_filename.str(), currentLine.str(), getLineNum(),
 							typeid(ex).name(), ex.what());
-						DEBUG_CRASH(("Error parsing block '%s' in INI file '%s'", token, m_filename.str()) );
+						DEBUG_CRASH(("Error parsing block '%s' in INI file '%s'", blockName.str(), m_filename.str()) );
 						char buff[1024];
-						snprintf(buff, ARRAY_SIZE(buff), "Error parsing INI file '%s' (Line: '%s') [%s: %s]\n",
-							m_filename.str(), currentLine.str(), typeid(ex).name(), ex.what());
-						throw INIException(buff);
-					} catch (...) {
-						GX_INI_LOG("INI BLOCK FAILED (non-std): block='%s' file='%s' line='%s'",
-							token, m_filename.str(), currentLine.str());
-						DEBUG_CRASH(("Error parsing block '%s' in INI file '%s'", token, m_filename.str()) );
-						char buff[1024];
-						snprintf(buff, ARRAY_SIZE(buff), "Error parsing INI file '%s' (Line: '%s')\n",
-							m_filename.str(), currentLine.str());
+						snprintf(buff, ARRAY_SIZE(buff), "Error parsing INI file '%s' in block '%s' (block at line '%s', failed at line %u) [%s: %s]\n",
+							m_filename.str(), blockName.str(), currentLine.str(), getLineNum(), typeid(ex).name(), ex.what());
 						throw INIException(buff);
 					}
+						// GeneralsX @feature OmO 22/11/2026 The INI parsers reject bad data by throwing one
+						// of their own status codes (INI_INVALID_DATA, INI_UNKNOWN_TOKEN, ...). Those are
+						// enumerators of INIErrorCode in INI.h, all equal to ERROR_BAD_INI: neither a
+						// std::exception nor an ErrorCode, so they reached the catch-all below, whose log
+						// could not say what was thrown. Catch them by their own type, and ErrorCode
+						// values the same way. Do not log m_buffer here: tokenisation has already cut it at
+						// the first separator, so the line number is the reliable pointer. Shape follows
+						// MYSOREZ/GeneralsZH-Android-Port@e27f2b22.
+						catch (const INIErrorCode& iniEc) {
+							GX_INI_LOG("INI BLOCK FAILED (INI status code): block='%s' file='%s' blockLine='%s' failedAtLine=%u code=0x%08X",
+								blockName.str(), m_filename.str(), currentLine.str(), getLineNum(), static_cast<unsigned int>(iniEc));
+							DEBUG_CRASH(("Error parsing block '%s' in INI file '%s'", blockName.str(), m_filename.str()) );
+							char buff[1024];
+							snprintf(buff, ARRAY_SIZE(buff), "Error parsing INI file '%s' in block '%s' (block at line '%s', failed at line %u, INI status code 0x%08X)\n",
+								m_filename.str(), blockName.str(), currentLine.str(), getLineNum(), static_cast<unsigned int>(iniEc));
+							throw INIException(buff);
+						}
+						catch (const ErrorCode& ec) {
+							GX_INI_LOG("INI BLOCK FAILED (ErrorCode): block='%s' file='%s' blockLine='%s' failedAtLine=%u code=0x%08X",
+								blockName.str(), m_filename.str(), currentLine.str(), getLineNum(), static_cast<unsigned int>(ec));
+							DEBUG_CRASH(("Error parsing block '%s' in INI file '%s'", blockName.str(), m_filename.str()) );
+							char buff[1024];
+							snprintf(buff, ARRAY_SIZE(buff), "Error parsing INI file '%s' in block '%s' (block at line '%s', failed at line %u, ErrorCode 0x%08X)\n",
+								m_filename.str(), blockName.str(), currentLine.str(), getLineNum(), static_cast<unsigned int>(ec));
+							throw INIException(buff);
+						} catch (...) {
+							GX_INI_LOG("INI BLOCK FAILED (non-std): block='%s' file='%s' blockLine='%s' failedAtLine=%u",
+								blockName.str(), m_filename.str(), currentLine.str(), getLineNum());
+							DEBUG_CRASH(("Error parsing block '%s' in INI file '%s'", blockName.str(), m_filename.str()) );
+							char buff[1024];
+							snprintf(buff, ARRAY_SIZE(buff), "Error parsing INI file '%s' in block '%s' (block at line '%s', failed at line %u)\n",
+								m_filename.str(), blockName.str(), currentLine.str(), getLineNum());
+							throw INIException(buff);
+						}
 #else
 					catch (...) {
-						DEBUG_CRASH(("Error parsing block '%s' in INI file '%s'", token, m_filename.str()) );
+						DEBUG_CRASH(("Error parsing block '%s' in INI file '%s'", blockName.str(), m_filename.str()) );
 						char buff[1024];
 						snprintf(buff, ARRAY_SIZE(buff), "Error parsing INI file '%s' (Line: '%s')\n",
 							m_filename.str(), currentLine.str());
@@ -1604,6 +1645,12 @@ void INI::initFromINIMulti( void *what, const MultiIniFieldParse& parseTableList
 		const char* field = strtok( m_buffer, INI::getSeps() );
 		if( field )
 		{
+			// GeneralsX @bugfix OmO 23/11/2026 Stable copy of the field name. strtok's pointer is into
+			// m_buffer, which a nested parser (for example parsePrerequisites in ThingTemplate.cpp)
+			// overwrites while it reads more lines, so once a failure reaches the handlers below
+			// that pointer no longer holds the name.
+			const AsciiString fieldName(field);
+			field = fieldName.str();
 
 			if( stricmp( field, getEndToken() ) == 0 )
 			{
@@ -1625,6 +1672,13 @@ void INI::initFromINIMulti( void *what, const MultiIniFieldParse& parseTableList
 						(*parse)( this, what, (char *)what + offset + parseTableList.getNthExtraOffset(ptIdx), userData );
 
 						}
+						// GeneralsX @bugfix OmO 23/11/2026 A nested parser (for example parsePrerequisites in
+						// ThingTemplate.cpp) wraps its own failure into an INIException. Let that message
+						// through unchanged instead of replacing it with the field name, as INI::load
+						// already does for its blocks.
+						catch (const INIException&) {
+							throw;
+						}
 #if defined(__ANDROID__)
 						// GeneralsX @feature android-port 06/07/2026 Log the field
 						// name + current line context when a field parse throws, so
@@ -1639,6 +1693,32 @@ void INI::initFromINIMulti( void *what, const MultiIniFieldParse& parseTableList
 							char buff[1024];
 							snprintf(buff, ARRAY_SIZE(buff), "[LINE: %d - FILE: '%s'] Error reading field '%s' [%s: %s]\n",
 								INI::getLineNum(), INI::getFilename().str(), field, typeid(ex).name(), ex.what());
+							throw INIException(buff);
+						}
+						// GeneralsX @feature OmO 22/11/2026 INI's own status codes (INI_INVALID_DATA,
+						// INI_UNKNOWN_TOKEN, ...) are enumerators of INIErrorCode in INI.h, all equal
+						// to ERROR_BAD_INI, and neither a std::exception nor an ErrorCode. They reached
+						// the catch-all below, whose log could not say what was thrown. Catch them by
+						// their own type, then ErrorCode values the same way. m_buffer is not logged:
+						// tokenisation has cut it. Shape follows MYSOREZ/GeneralsZH-Android-Port@e27f2b22.
+						catch (const INIErrorCode& iniEc) {
+							GX_INI_LOG("INI FIELD FAILED (INI status code): file='%s' line=%u field='%s' code=0x%08X",
+								m_filename.str(), getLineNum(), field, static_cast<unsigned int>(iniEc));
+							DEBUG_CRASH( ("[LINE: %d - FILE: '%s'] Error reading field '%s' of block '%s'",
+								INI::getLineNum(), INI::getFilename().str(), field, m_curBlockStart) );
+							char buff[1024];
+							snprintf(buff, ARRAY_SIZE(buff), "[LINE: %d - FILE: '%s'] Error reading field '%s' (INI status code 0x%08X)\n",
+								INI::getLineNum(), INI::getFilename().str(), field, static_cast<unsigned int>(iniEc));
+							throw INIException(buff);
+						}
+						catch (const ErrorCode& ec) {
+							GX_INI_LOG("INI FIELD FAILED (ErrorCode): file='%s' line=%u field='%s' code=0x%08X",
+								m_filename.str(), getLineNum(), field, static_cast<unsigned int>(ec));
+							DEBUG_CRASH( ("[LINE: %d - FILE: '%s'] Error reading field '%s' of block '%s'",
+														 INI::getLineNum(), INI::getFilename().str(), field, m_curBlockStart) );
+							char buff[1024];
+							snprintf(buff, ARRAY_SIZE(buff), "[LINE: %d - FILE: '%s'] Error reading field '%s' (error code 0x%08X)\n",
+								INI::getLineNum(), INI::getFilename().str(), field, static_cast<unsigned int>(ec));
 							throw INIException(buff);
 						} catch (...) {
 							GX_INI_LOG("INI FIELD FAILED (non-std): file='%s' line=%d field='%s'",

@@ -62,8 +62,12 @@ enum
 
 //-------------------------------------------------------------------------------------------------
 /** Status return codes for the INI reader */
+// GeneralsX @bugfix OmO 23/11/2026 Given a name. Without one, a handler can only spell the
+// type through an enumerator (decltype), and whether that matches an exception thrown in
+// another translation unit then depends on how the compiler names anonymous types: it worked
+// with the Android toolchain and did not with GCC on the host. A named enum has one identity.
 //-------------------------------------------------------------------------------------------------
-enum
+enum INIErrorCode CPP_11(: UnsignedInt)
 {
 	// we map all of these to the same "real" error code, because
 	// we generally don't care why it failed; but since the code distinguishes,
