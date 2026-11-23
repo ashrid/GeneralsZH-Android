@@ -1118,13 +1118,9 @@ Patriot binary stream effects.
   and a right-click scroll stays latched when a higher-priority translator consumes the
   click (D3). A physical mouse has never been tested on device; trapping BACK is a
   user-facing decision.
-- Archives in subfolders of a mod folder are still not mounted (C3). The recursive listing in
-  `getFileListInDirectory` passes only the subdirectory's name, so the lookup is re-based on
-  the working directory one level below the scan root: for a mod directory at the first
-  level, for the retail root at the second. The Win32 file system composes parent plus name.
-  Doing the same would make the retail scan and every INI directory load walk their full
-  depth (the MYSOREZ fix, `ed7d5cb8`, needed a depth filter for that), so it waits for a
-  device measurement.
+- Archives in subfolders of a mod folder are mounted since 2026-11-23 (see 11.3): the
+  recursive listing now composes the full path, and a root scan no longer descends into
+  `Mods/`. What remains is the device measurement of the deeper walk, not the code.
 - A mod's `.big` archives keep ascending name order, so a `!`-prefixed `.big` still loses to
   a plainer name. Left alone so that nothing changes for mods already verified on the
   tablets; check it against a real mod before changing.
@@ -1142,6 +1138,66 @@ Patriot binary stream effects.
 Cross-confirmation: MYSOREZ independently reproduced the SDL storage-path double free, runs
 with the memory pool off as this fork does, and fixed the new-sample reference count that
 this fork's uncommitted work fixes.
+
+### 11.3 File-loading fix, 2026-11-23
+
+The third review round (six reviewers, four models; reports under
+`/tmp/compare/review3/`) measured how the engine really lists and parses INI files on
+Android. Five defects followed from the listing keys, and all five are fixed:
+
+- The recursive scan in `StdLocalFileSystem::getFileListInDirectory` passes the full
+  composed path instead of the entry name alone. Before, a scan of `.` re-based every level
+  on the working directory (so the retail scan lost depth below the first subdirectory and
+  an INI directory load below the second), and a mod directory whose name matched a folder
+  of the game data (a mod at `GameData/Mods`) re-based the scan onto that folder and listed
+  itself without end. A scan rooted at the game data folder skips a top-level `Mods`
+  directory in both passes, so the retail sweep does not walk installed mods.
+- The Android loose listing emits one canonical key per file: the directory prefix is
+  normalized once (separators folded, leading/trailing/doubled ones dropped), so the keys
+  are `Data/INI/Object/name.ini` instead of `Data/INI/Object//name.ini`. Before, INI::load
+  Directory filed every loose file as a subdirectory file: each was parsed after all
+  archived ones, and a GameData loose file was listed (and parsed) twice, once by the cwd
+  iterator and once by the fallback listing.
+- A case twin in the loose listing (Twin.ini next to Twin.INI) now loses to the exact
+  extension spelling regardless of directory order, the same rule the directory_iterator
+  pass applies since the extension fix (11.1, A7).
+- `FilenameList` orders its names through `GeneralsXPathNoCaseLess` (FileSystem.h), which
+  ignores case and folds `/` with `\\`. The archive listing spells a file
+  `Data\\INI\\Object\\name.ini` and the loose listing `Data/INI/Object/Name.ini`; the old
+  comparator kept both, so one logical file was parsed twice and which copy won depended on
+  spelling luck. The set now keeps one entry per logical file, the local spelling is
+  inserted first, and `openFile` resolves local before archive, so a loose file replaces
+  the archived one deterministically. This changes one behaviour deliberately: a loose INI
+  whose name differs from the archived one only in case used to be parsed after the retail
+  copy (layering); it now replaces it whole, exactly as an exact-name loose file always
+  did. Mods that ship partial loose INIs under a case-different name must ship the whole
+  file.
+- Mods mount before the first INI parse. The `-mod` handler runs once early
+  (`CommandLine::parseModDirectories`) and `GameEngine::init` mounts mods and clears the
+  existence cache above `TheWritableGlobalData`, before `GameData.ini` and `SagePatch.ini`
+  are read; the full engine-init parse repeats `-mod` and changes nothing else. Before, a
+  mod could not override anything in those two files, and a `doesFileExist` miss taken
+  before the mount stayed FALSE forever (`FileSystem::clearFileExistCache` is new).
+
+Tests: `tests/ini_load_order_test.cpp` (target `ini_load_order_test`) runs the real
+`INI::loadDirectory` over a mixed retail-archive / GameData-loose / mod-archive /
+mod-loose tree with the real composite file system and the real `StdLocalFileSystem`
+compiled `-D__ANDROID__`; stub archives stand in for the `.big` files. Four scenarios
+(clean cwd, cwd = GameData, twin creation order reversed, no GameData copy) assert the
+ten-entry canonical listing, the winner of every entry
+(GameData loose > mod loose > mod archive > retail archive), the exact parse order
+(top-level files then subdirectory files, folded set order) and the cache-clear contract:
+148 assertions.
+
+Evidence (2026-11-23): `cmake --build build/android-vulkan --target z_generals` exit 0
+after the changes; `ini_load_order_test` 1 case / 148 assertions and `archive_wiring_test`
+3 cases / 12 assertions pass on this host, built from the live sources against the cached
+docker libraries (the link needs `-Wl,--allow-multiple-definition` there because the cached
+`MapUtil`/`LadderDefs`/`ReplayMenu` objects still call the old-mangled
+`getFileListInDirectory`; a docker rebuild compiles everything against the new header and
+needs no flag). Not measured: the device cost of the deeper walk, and no device run yet —
+re-verify a loose-INI mod (for example XenoForce) after this change, since same-name loose
+files now replace the archived copy whole.
 
 Still open upstream: the parent's v0.4 has an intermittent `DxvkResourceAllocationPool`
 free-list corruption and a launch crash on Mali-G610 (its issue #15). This fork has not been
