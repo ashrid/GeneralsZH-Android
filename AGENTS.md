@@ -121,28 +121,49 @@ Game engine (C++)
 2. **BIG precedence:** Zero Hour loads base and ZH archives. The
    erase-and-reinsert sequence in `ArchiveFileSystem` deliberately makes the
    last-loaded ZH archive win; `std::multimap::insert` hints do not guarantee it.
+   In a selected mod directory the later-mounted copy of a file wins: `.big`
+   archives mount in ascending name order (as before), then `.gib` archives in
+   GenLauncher priority order (more leading `!` marks mount later and win).
 3. **Base INI compatibility:** ZH still reads base `INI.big`; values such as
    `DAMAGE_FLESHY_SNIPER` must not be hidden behind `#if RTS_GENERALS`.
 4. **DXVK presentation:** all non-Windows builds need the windowed presentation
    path and a usable fallback format when Android exposes no desktop modes.
 5. **APK assets:** bundled fonts are not filesystem paths. Extract them through
    `AAssetManager` to `<GameData>/fonts/`; keep extraction idempotent.
-6. **INI exceptions:** parser failures are raw integer enums, not necessarily
-   `std::exception`. Use targeted Android logging to identify the real token.
-7. **Android logging:** when Android diagnostics are necessary, use bounded,
-   task-specific `__android_log_print` probes. Remove temporary probes once the
-   evidence is captured; do not retain broad per-entry logging.
+6. **INI exceptions:** a parser failure throws an `INIErrorCode` (see `INI.h`;
+   every value equals `ERROR_BAD_INI`) or an `ErrorCode`. Neither is a
+   `std::exception`. On Android `INI::load` and `INI::initFromINIMulti` catch both
+   types and log file, line, and block or field. Catch the enum by its name; do
+   not go back to an unnamed enum, whose type identity differed between
+   translation units under GCC.
+7. **Diagnostics:** permanent logging needs no removal plan when it is written
+   at load time or on a failure path, never per frame or per entry, is capped
+   when it can repeat, and carries a stable grep tag (`[gxmiss]`, `[gxbig]`,
+   `[gxini]`). Write new lines to `stderr`: on Android that is
+   `generals-stderr.log`, and game code stays free of new Android-native calls.
+   One exception predates this rule: INI failure reporting in `INI.cpp` writes to
+   logcat through `GX_INI_LOG`. A probe added to hunt one bug is removed once its
+   evidence is captured.
 8. **Touch:** preserve the `SAGE_MOBILE` gesture path that converts touch to
    synthetic SDL mouse events: tap, long press, drag, two-finger pan, and pinch.
+9. **Shared file system:** `StdLocalFileSystem.cpp` is built for Linux, macOS,
+   Android and the win32 presets. `std::filesystem::path::c_str()` is `wchar_t*`
+   on Windows; use `.string()`.
+10. **Unknown commands (owner decision, 2026-11-22):** on Android an unknown
+    `CommandButton` `Command` token loads as `GUI_COMMAND_NONE`, and
+    `ControlBar::processCommandUI` returns early for it so the button is inert.
+    Other platforms keep the retail fail-fast behaviour. Do not revert either
+    half on your own.
 
 ## Code and Documentation Rules
 
 - Use English in code, comments, and documentation.
 - For user-facing C++ changes, add a concise `GeneralsX` annotation with a valid
   keyword: `@bugfix`, `@feature`, `@performance`, `@refactor`, `@tweak`, or
-  `@build`.
-- Do not add empty stubs, empty catch blocks, commented-out code, speculative
-  compatibility paths, or diagnostic logging without a defined removal point.
+  `@build`. Agent-written changes use the author tag `OmO`. A port of an upstream
+  pull request also adds `// Upstream reference: <author>, PR #<id>` and its URL.
+- Do not add empty stubs, empty catch blocks, commented-out code, or speculative
+  compatibility paths. Diagnostic logging follows gotcha 7.
 - Fix root causes; do not mask Android failures with catch-all fallbacks.
 - Record material Android discoveries and fixes in `android.md`. Update the
   monthly development diary only for meaningful session progress; do not create
