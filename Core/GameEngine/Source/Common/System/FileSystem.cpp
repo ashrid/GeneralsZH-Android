@@ -281,6 +281,19 @@ Bool FileSystem::doesFileExist(const Char *filename, FileInstance instance) cons
 }
 
 //============================================================================
+// FileSystem::clearFileExistCache
+//============================================================================
+// GeneralsX @bugfix OmO 23/11/2026 See the header: a cached "not found" outlives a later
+// archive mount, so GameEngine::init clears the cache right after mounting mods.
+void FileSystem::clearFileExistCache()
+{
+#if ENABLE_FILESYSTEM_EXISTENCE_CACHE
+	FastCriticalSectionClass::LockClass lock(m_fileExistMutex);
+	m_fileExist.clear();
+#endif
+}
+
+//============================================================================
 // FileSystem::getFileListInDirectory
 //============================================================================
 void FileSystem::getFileListInDirectory(const AsciiString& directory, const AsciiString& searchName, FilenameList &filenameList, Bool searchSubdirectories) const

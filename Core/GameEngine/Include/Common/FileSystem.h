@@ -63,7 +63,42 @@
 //           Type Defines
 //----------------------------------------------------------------------------
 
-typedef std::set<AsciiString, rts::less_than_nocase<AsciiString> > FilenameList;
+// GeneralsX @bugfix OmO 23/11/2026 Order file names ignoring case AND separator. The archive
+// file system lists "Data\\INI\\Object\\example.ini" while loose listings emit
+// "Data/INI/Object/Example.ini"; the case-only comparator kept both spellings, so one logical
+// file appeared (and was parsed) twice and which copy won depended on spelling luck. Folding
+// the two separators together keeps one entry per file; the local spelling is inserted first
+// and openFile resolves local before archive, so a loose file replaces the archived one
+// deterministically.
+struct GeneralsXPathNoCaseLess
+{
+	static char fold(char c)
+	{
+		if (c == '\\') {
+			return '/';
+		}
+		if (c >= 'A' && c <= 'Z') {
+			return char(c - 'A' + 'a');
+		}
+		return c;
+	}
+	bool operator()(const AsciiString& lhs, const AsciiString& rhs) const
+	{
+		const char* l = lhs.str();
+		const char* r = rhs.str();
+		while (*l != '\0' && *r != '\0')
+		{
+			const char cl = fold(*l);
+			const char cr = fold(*r);
+			if (cl != cr) {
+			return cl < cr;
+		}
+		++l; ++r;
+		}
+		return (*r != '\0');
+	}
+};
+typedef std::set<AsciiString, GeneralsXPathNoCaseLess> FilenameList;
 typedef FilenameList::iterator FilenameListIter;
 typedef UnsignedByte FileInstance;
 
@@ -152,6 +187,10 @@ public:
 
 	File* openFile( const Char *filename, Int access = File::NONE, size_t bufferSize = File::BUFFERSIZE, FileInstance instance = 0 ); ///< opens a File interface to the specified file
 	Bool doesFileExist(const Char *filename, FileInstance instance = 0) const; ///< returns TRUE if the file exists.  filename should have no directory.
+	// GeneralsX @bugfix OmO 23/11/2026 Drops every cached existence answer. The cache keeps a
+	// "not found" forever, so it must be cleared when an archive is mounted (mods mount after
+	// the first INI parses) or files the new archive provides stay invisible.
+	void clearFileExistCache();
 	void getFileListInDirectory(const AsciiString& directory, const AsciiString& searchName, FilenameList &filenameList, Bool searchSubdirectories) const; ///< search the given directory for files matching the searchName (egs. *.ini, *.rep).  Possibly search subdirectories.
 	Bool getFileInfo(const AsciiString& filename, FileInfo *fileInfo, FileInstance instance = 0) const; ///< fills in the FileInfo struct for the file given. returns TRUE if successful.
 
