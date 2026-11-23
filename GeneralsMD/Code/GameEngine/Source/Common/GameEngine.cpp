@@ -474,6 +474,18 @@ void GameEngine::init()
 	#endif/////////////////////////////////////////////////////////////////////////////////////////////
 
 
+	// GeneralsX @bugfix OmO 23/11/2026 Mount mods before the first INI parse. The mod directory
+	// comes from "-mod", which parseCommandLineForEngineInit handles only after GameData.ini
+	// (command-line options must override INI values), so mods used to mount after GameData.ini
+	// and SagePatch.ini were read and could override nothing in them. The early scan runs the
+	// "-mod" handler alone; the full engine-init parse repeats it later and keeps the same
+	// directory. The existence cache is cleared because a "not found" answer taken before the
+	// mount would otherwise hide mod files for the rest of the run.
+	CommandLine::parseModDirectories();
+	TheArchiveFileSystem->loadMods();
+	TheFileSystem->clearFileExistCache();
+	GX_LOG("GE::init: early loadMods done");
+
 		DEBUG_ASSERTCRASH(TheWritableGlobalData,("TheWritableGlobalData expected to be created"));
 	GX_LOG("GE::init: loading TheWritableGlobalData (Data/INI/Default/GameData)...");
 	initSubsystem(TheWritableGlobalData, "TheWritableGlobalData", TheWritableGlobalData, &xferCRC, "Data\\INI\\Default\\GameData", "Data\\INI\\GameData");
@@ -540,8 +552,9 @@ void GameEngine::init()
 		CommandLine::parseCommandLineForEngineInit();
 		GX_LOG("GE::init: parseCommandLineForEngineInit done");
 
-		TheArchiveFileSystem->loadMods();
-		GX_LOG("GE::init: loadMods done");
+		// GeneralsX @bugfix OmO 23/11/2026 Mods were mounted here until now, after GameData.ini
+		// and SagePatch.ini had already been read; the early mount above TheWritableGlobalData
+		// replaces this call.
 
 		// doesn't require resets so just create a single instance here.
 		TheGameLODManager = MSGNEW("GameEngineSubsystem") GameLODManager;

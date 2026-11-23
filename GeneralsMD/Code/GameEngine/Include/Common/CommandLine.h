@@ -34,4 +34,7 @@ public:
 
 	static void parseCommandLineForStartup();
 	static void parseCommandLineForEngineInit();
+	// GeneralsX @bugfix OmO 23/11/2026 Early "-mod"-only scan so mods mount before
+	// GameData.ini is read; see GameEngine::init.
+	static void parseModDirectories();
 };

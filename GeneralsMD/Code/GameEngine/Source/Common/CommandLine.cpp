@@ -1506,3 +1506,18 @@ void CommandLine::parseCommandLineForEngineInit()
 
 	parseCommandLine(paramsForEngineInit, ARRAY_SIZE(paramsForEngineInit));
 }
+
+// GeneralsX @bugfix OmO 23/11/2026 Early mod-directory scan. GameEngine::init must mount mods
+// before GameData.ini is parsed, but the full engine-init parse (which owns "-mod") runs after
+// it so command-line options can override INI values. This runs only the "-mod" handler over
+// the same arguments; parseCommandLineForEngineInit repeats it later and keeps the same
+// directory, so no other option changes behaviour.
+void CommandLine::parseModDirectories()
+{
+	createGlobalData();
+
+	static CommandLineParam paramsForModDirectories[] = {
+		{ "-mod", parseMod },
+	};
+	parseCommandLine(paramsForModDirectories, ARRAY_SIZE(paramsForModDirectories));
+}
