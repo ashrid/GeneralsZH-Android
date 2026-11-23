@@ -63,3 +63,43 @@ TEST_CASE("defensive: empty/null path is a no-op (LOAD)")
 	CHECK_FALSE(shouldSkip("", "GameData", true));       // T13 empty path
 	CHECK_FALSE(shouldSkip(nullptr, "GameData", true));  // null path
 }
+
+// GeneralsX @feature OmO 22/11/2026 Truth table for the case-insensitive extension test
+TEST_CASE("extension test matches regardless of case, with or without the leading dot")
+{
+	CHECK(GeneralsX_HasExtensionNoCase("TerrainZH.BIG", ".big"));
+	CHECK(GeneralsX_HasExtensionNoCase("TerrainZH.BIG", "big"));
+	CHECK(GeneralsX_HasExtensionNoCase("mod.GiB", ".gib"));
+	CHECK(GeneralsX_HasExtensionNoCase("plain.big", ".big"));
+	CHECK_FALSE(GeneralsX_HasExtensionNoCase("plain.big", ".gib"));
+	CHECK_FALSE(GeneralsX_HasExtensionNoCase("plain.big2", ".big"));
+	CHECK(GeneralsX_HasExtensionNoCase("mod.big", ".BIG")); // case may differ on either side
+}
+
+TEST_CASE("extension test looks only at the file name part")
+{
+	CHECK(GeneralsX_HasExtensionNoCase("/sdcard/Data.OLD/mod.big", ".big"));  // dot in a directory name
+	CHECK(GeneralsX_HasExtensionNoCase("C:\\Mods\\MOD.BIG", ".big"));           // backslash separator
+	CHECK_FALSE(GeneralsX_HasExtensionNoCase("Data.OLD/", ".big"));             // nothing after the last separator
+	CHECK_FALSE(GeneralsX_HasExtensionNoCase("Mods.big/README", ".big"));       // the directory carries the extension
+	CHECK_FALSE(GeneralsX_HasExtensionNoCase("C:\\a.big\\README", ".big"));     // same with a backslash
+}
+
+TEST_CASE("extension test takes the last dot and strips one leading dot of the mask")
+{
+	CHECK(GeneralsX_HasExtensionNoCase("mod.v1.big", ".big"));     // the first dot would give v1.big
+	CHECK_FALSE(GeneralsX_HasExtensionNoCase("mod.big", "..big"));    // only one leading dot is stripped
+}
+
+TEST_CASE("extension test: no extension, leading dot, empty mask and null never match")
+{
+	CHECK_FALSE(GeneralsX_HasExtensionNoCase("README", ".big"));
+	CHECK_FALSE(GeneralsX_HasExtensionNoCase(".big", ".big"));   // leading dot belongs to the name
+	CHECK_FALSE(GeneralsX_HasExtensionNoCase("mod.", "big"));    // empty actual extension
+	CHECK_FALSE(GeneralsX_HasExtensionNoCase("mod.", ""));      // empty mask meets empty actual extension
+	CHECK_FALSE(GeneralsX_HasExtensionNoCase("mod.", "."));     // bare dot meets empty actual extension
+	CHECK_FALSE(GeneralsX_HasExtensionNoCase("mod.big", ""));     // empty mask keeps old behaviour
+	CHECK_FALSE(GeneralsX_HasExtensionNoCase("mod.big", "."));    // bare dot is an empty mask
+	CHECK_FALSE(GeneralsX_HasExtensionNoCase(nullptr, ".big"));
+	CHECK_FALSE(GeneralsX_HasExtensionNoCase("mod.big", nullptr));
+}

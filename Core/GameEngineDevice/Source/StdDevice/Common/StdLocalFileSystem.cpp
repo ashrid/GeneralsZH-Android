@@ -31,6 +31,7 @@
 // from this file: it has no allocation, no perf-timer code beyond commented-out lines, and
 // nothing else those headers provide. Verified by compiling the file with and without them,
 // with the memory pool off and on.
+#include "Common/GeneralsXArchiveFilter.h"
 #include "StdDevice/Common/StdLocalFileSystem.h"
 #include "StdDevice/Common/StdLocalFile.h"
 
@@ -464,6 +465,10 @@ void StdLocalFileSystem::getFileListInDirectory(const AsciiString& currentDirect
 	asciisearch = originalDirectory;
 	asciisearch.concat(currentDirectory);
 	auto searchExt = std::filesystem::path(searchName.str()).extension();
+	// path::string() is std::string on every platform. path::c_str() is wchar_t* on Windows, and
+	// this file is built for the win32 presets too.
+	const std::string searchExtStr = searchExt.string();
+	const char* const searchExtCStr = searchExtStr.c_str();
 	if (asciisearch.isEmpty()) {
 		asciisearch = ".";
 	}
@@ -484,22 +489,26 @@ void StdLocalFileSystem::getFileListInDirectory(const AsciiString& currentDirect
 	// registered. The cwd-relative directory_iterator below is then still attempted (it is a
 	// no-op when the directory is not in cwd).
 	{
-		std::string searchExtStr = searchExt.string();
 		if (!s_assetFallbackPath.empty())
 		{
 			androidLooseDirListing(s_assetFallbackPath.c_str(), fixedDirectory.c_str(),
-								   searchExtStr.c_str(), filenameList, searchSubdirectories);
+									   searchExtCStr, filenameList, searchSubdirectories);
 		}
 		for (const auto &fb : s_assetFallbackPaths)
 		{
 			androidLooseDirListing(fb.c_str(), fixedDirectory.c_str(),
-								   searchExtStr.c_str(), filenameList, searchSubdirectories);
+									   searchExtCStr, filenameList, searchSubdirectories);
 		}
 	}
 #endif
 
 	Bool done = FALSE;
 	std::error_code ec;
+	// GeneralsX @bugfix OmO 23/11/2026 A match that differs from the mask only in the case of
+	// its extension waits here until the pass is over. The list is a set that ignores case, so
+	// without this the first of "Terrain.big" and "Terrain.BIG" that the directory yields is
+	// kept and the other dropped; now the exact spelling is always the one kept.
+	FilenameList caseVariants;
 
 	auto iter = std::filesystem::directory_iterator(fixedDirectory.c_str(), ec);
 	// The default iterator constructor creates an end iterator
@@ -512,18 +521,37 @@ void StdLocalFileSystem::getFileListInDirectory(const AsciiString& currentDirect
 
 	while (!done)	{
 		std::string filenameStr = iter->path().filename().string();
-		if (!iter->is_directory() && iter->path().extension() == searchExt &&
+		// GeneralsX @bugfix OmO 22/11/2026 Match the extension without regard to case, next to
+		// the exact compare. Scope: every mask of every non-Windows build (this is the file
+		// system of Linux, macOS and Android), so "*.ini" and "*.big" alike now find "FOO.INI"
+		// and "TerrainZH.BIG", as FindFirstFile always did on Windows. Before, such a file was
+		// skipped at discovery and never reported missing. The exact compare runs first, so
+		// empty masks and every earlier match keep their old result. Two files that differ only in
+		// the extension's case: the exact spelling is kept and the variant dropped.
+		// Ported from MYSOREZ/GeneralsZH-Android-Port@7ff39097.
+		if (!iter->is_directory() &&
 			(strcmp(filenameStr.c_str(), ".") != 0 && strcmp(filenameStr.c_str(), "..") != 0)) {
 			// if we haven't already, add this filename to the list.
 			// a stl set should only allow one copy of each filename
 			AsciiString newFilename = iter->path().string().c_str();
-			if (filenameList.find(newFilename) == filenameList.end()) {
-				filenameList.insert(newFilename);
+			if (iter->path().extension() == searchExt) {
+				if (filenameList.find(newFilename) == filenameList.end()) {
+					filenameList.insert(newFilename);
+				}
+			} else if (GeneralsX_HasExtensionNoCase(filenameStr.c_str(), searchExtCStr) &&
+				caseVariants.find(newFilename) == caseVariants.end()) {
+				caseVariants.insert(newFilename);
 			}
 		}
 
 		iter++;
 		done = iter == std::filesystem::directory_iterator();
+	}
+
+	for (FilenameListIter variant = caseVariants.begin(); variant != caseVariants.end(); ++variant) {
+		if (filenameList.find(*variant) == filenameList.end()) {
+			filenameList.insert(*variant);
+		}
 	}
 
 	if (searchSubdirectories) {
@@ -544,6 +572,13 @@ void StdLocalFileSystem::getFileListInDirectory(const AsciiString& currentDirect
 				AsciiString tempsearchstr(filenameStr.c_str());
 
 				// recursively add files in subdirectories if required.
+				// Known limitation, left as is on purpose (see android.md section 11.2): only the
+				// subdirectory's name is passed, so the lookup is re-based on the working directory
+				// one level below the scan root. For a mod directory that is the first level (archives
+				// in a subfolder of the mod folder are never mounted); for the retail root it is the
+				// second. The Win32 file system composes parent + name here, but doing the same would
+				// make the retail scan and every INI directory load walk their full depth, which
+				// needs a device measurement first.
 				getFileListInDirectory(tempsearchstr, originalDirectory, searchName, filenameList, searchSubdirectories);
 			}
 

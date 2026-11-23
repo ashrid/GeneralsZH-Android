@@ -126,3 +126,57 @@ inline bool GeneralsX_ShouldSkipArchiveEntry(const char* archivePath,
 	return false; // non-Android: predicate is unused (the only call site is #if __ANDROID__)
 #endif
 }
+
+// GeneralsX @bugfix OmO 22/11/2026 Case-insensitive extension test for the
+// non-Windows directory scanner. StdLocalFileSystem::getFileListInDirectory compared the
+// file's extension byte for byte, so on Android's case-sensitive filesystem an install or
+// mod whose archives are named "TerrainZH.BIG" or "Mod.GIB" had them skipped at discovery:
+// never opened, never reported missing. Windows, where this engine grew up, does not care
+// about filename case. Same style as the predicate above: inline, pure, fixed buffers only,
+// so the production TU and tests/archive_filter_test.cpp share one definition.
+//
+//   fileName  - a name or a path; only the part after the last separator is examined, and a
+//               leading dot belongs to the name (".bashrc" has no extension)
+//   extension - with or without the leading dot (".big" and "big" are equal)
+// Returns true iff fileName ends in that extension, compared as ASCII without regard to
+// case. An empty extension never matches, so callers keep their existing behaviour for
+// empty masks. Ported from MYSOREZ/GeneralsZH-Android-Port@7ff39097.
+
+inline bool GeneralsX_HasExtensionNoCase(const char* fileName, const char* extension)
+{
+	if (fileName == nullptr || extension == nullptr)
+		return false;
+	if (extension[0] == '.')
+		++extension;
+
+	unsigned int extLen = 0;
+	while (extension[extLen] != '\0')
+		++extLen;
+	if (extLen == 0)
+		return false;
+
+	// Find the start of the file name: a dot in a directory name is not its extension.
+	const char* name = fileName;
+	for (const char* p = fileName; *p != '\0'; ++p) {
+		if (*p == '/' || *p == '\\')
+			name = p + 1;
+	}
+
+	const char* dot = nullptr;
+	for (const char* p = name; *p != '\0'; ++p) {
+		if (*p == '.')
+			dot = p;
+	}
+	if (dot == nullptr || dot == name)
+		return false; // no extension, or only a leading dot
+
+	const char* actual = dot + 1;
+	const auto lower = [](char c) {
+		return (c >= 'A' && c <= 'Z') ? static_cast<char>(c - 'A' + 'a') : c;
+	};
+	for (unsigned int i = 0; i < extLen; ++i) {
+		if (lower(actual[i]) != lower(extension[i]))
+			return false;
+	}
+	return actual[extLen] == '\0';
+}
