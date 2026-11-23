@@ -69,3 +69,68 @@ Runbook: [`docs/WORKDIR/support/SKIRMISH_LOG_CAPTURE.md`](docs/WORKDIR/support/S
    driver defect, not engine-fixable).
 5. Wrote the capture runbook + this progress doc. Awaiting a `[SKIRMISH]` log from a
    working build environment to finish the fix.
+
+## Session 2026-09-30 — Android Memory Hardening & Translation Plan
+
+### Phase 1 Complete: Configuration & Allocator Baseline ✅
+- Forced `RTS_GAMEMEMORY_ENABLE=OFF` in `CMakePresets.json` for `android-vulkan` preset (aligns with AGENTS.md build contract).
+- Removed inactive 384MB DMA threshold code from `Core/GameEngineDevice/Source/GameMemoryNull.cpp` (dead code reduction).
+- Rebuilt and verified on-device launch stability.
+
+### Blocked: `/hyperplan` Adversarial Planning
+- `/hyperplan` requires `team_create`, `team_task_create`, `team_send_message` tools.
+- These tools were **NOT exposed** in this session despite `team_mode.enabled: true` in `~/.config/opencode/oh-my-opencode.jsonc`.
+- Root cause: runtime/tool-loading issue, not a Hephaestus limitation.
+- **Action required**: Restart OpenCode so team mode tools load properly, then re-invoke `/hyperplan`.
+
+### Next Steps (After Restart)
+1. Restart OpenCode to load `team_*` tools.
+2. Re-invoke `/hyperplan` with request: "create proper plan and then apply it. find actual ways to improve memory allocation and how the game is translated to android".
+3. After hyperplan completes, proceed with:
+   - **Phase 2**: DXVK memory allocator audit for Adreno/Turnip (limit virtual address reservations, prevent 19GB VmSize exhaustion).
+   - **Phase 3**: LRU eviction at cache boundaries (OpenAL audio, W3D textures) with null-safe proxy allocators.
+   - **Phase 4**: Replace `ru_maxrss` telemetry with sampled `/proc/self/status` VmRSS/VmSize logging during gameplay.
+
+### Relevant Files (This Session)
+- `CMakePresets.json` — `RTS_GAMEMEMORY_ENABLE=OFF` forced for android-vulkan preset.
+- `Core/GameEngineDevice/Source/GameMemoryNull.cpp` — dead DMA threshold code removed.
+- `~/.config/opencode/oh-my-opencode.jsonc` — `team_mode.enabled: true` (set but tools not loaded this session).
+
+### Active Modes
+- Ponytail: full
+- Caveman: full
+
+## Session 2026-10-01 — Allocator/Audio Device QA + OpenAL Eviction Hyperplan
+
+### Done (uncommitted)
+- `GameMemoryNull.cpp` now passive: no budget accounting, no allocation-triggered archive eviction; malloc/free, zero-init, global operators, RSS/fd telemetry kept.
+- `RTS_GAMEMEMORY_ENABLE=OFF` forced in both `CMakePresets.json` and `android/app/build.gradle`.
+- `OpenALAudioCache.cpp`: rejects decoded PCM >14 MiB before `alBufferData`; no truncated PCM; accounting uses decoded bytes.
+- Android build + package passed; APK v2/v3 signed. Installed APK SHA-256 `c9782503520cb272ac08a80b6cd8147ba9ada09eb0650c4e05af91ae898550f2` (host = device).
+
+### Device results (Lenovo TB322FC, Android 16, serial HA2ADJWX)
+- PASS: main menu renders with XenoForce; alive 3+ min; no fatal signal/Scudo/OOM; RSS ~615 MiB stable; no stale `DMA budget=` logs; OpenAL picked Oboe.
+- FAIL: 59 × `AL_INVALID_OPERATION` "Deleting in-use buffer" in ~23.6s.
+- Not tested: 14 MiB rejection path, human audibility.
+
+### Root cause (5-seat hyperplan consensus)
+- `closeBuffer` only decrements refcount; never detaches source.
+- `notifyOfAudioCompletion` (2D/3D, `OpenALAudioManager.cpp:1682-1701`) and `startNextLoop` (`:2911`) release cache ref while stopped source still holds old `AL_BUFFER` → eviction deletes attached buffer → AL error + untracked memory.
+- Worse: stale `m_bufferHandle` lets cache-reentrant `closeAnySamplesUsingFile` delete the transitioning `PlayingAudio` (UAF + invalidated `processPlayingList` iterator). Detach alone insufficient.
+
+### Planned fix (Option A, manager-only; NOT implemented)
+At all 3 sites: snapshot old → `m_bufferHandle = 0` → `if (src) alSourcei(src, AL_BUFFER, 0)` → `closeBuffer(old)` → `playSample*`.
+Phases: RED host doctest `tests/openal_transition_test.cpp` (fallback: source-contract check) → GREEN edit `OpenALAudioManager.cpp` only → static `sg`/`rg` proof → android build/package → instrumented device probe → probe-free soak (≥23.6s, zero warnings) → `android.md` entry.
+Deferred: cache delete/accounting atomicity in `releaseOpenAudioFile`/`freeEnoughSpaceForSample`. Out of scope: cache edits, 14 MiB policy, fading/stopped lists.
+
+### Update (same day) — fix implemented, uncommitted
+- Real root cause: `OpenALAudioCache.cpp` new entries had `m_openCount = 0` (Miles sets 1) → first player's buffer evictable while attached. Fixed (`m_openCount = 1` before insert).
+- Option A also applied at all 3 transition sites in `OpenALAudioManager.cpp`. Alone it was insufficient (78 warnings / 120 s).
+- Device: APK `ad7ef316…06f0ba` (host = device), 180 s XenoForce menu: 0 in-use deletes, 0 AL errors, 0 fatal. Logged in `android.md` §10.10.
+- Remaining: in-match audio soak, audibility, 14 MiB path, deferred cache atomicity. Phases 2–4 (DXVK VA audit, LRU, VmRSS telemetry) untouched.
+
+### Notes
+- Use adb `/mnt/c/Users/force/AppData/Local/Android/Sdk/platform-tools/adb.exe` (37.0.0), not `/mnt/c/adb/adb.exe`.
+- Wake/unlock device before soak (`input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard`); a locked screen fakes a clean run (RSS ~179 MiB, no menu).
+- Team-mode tools worked this session (previous blocker resolved); team run deleted.
+- Nothing committed.
