@@ -554,6 +554,26 @@ void CommandButton::parseCommand( INI* ini, void *instance, void *store, const v
 	}
 
 	// if we're here the command was not found
+#if defined(__ANDROID__)
+	// GeneralsX @tweak OmO 22/11/2026 Skip it instead of throwing. One token a mod was built
+	// with from another engine build (a newer GUI command) used to abort the whole
+	// CommandButton.ini load and end the session over a single button. Map it to the sentinel
+	// the constructor already uses, so the button shows and does nothing, and name the token on
+	// stderr (the engine's generals-stderr.log on Android). Kept Android-only by the owner's
+	// decision: other platforms keep the retail fail-fast behaviour, so INIs that retail rejects
+	// load differently per platform, and GameLogic then sees a GUI_COMMAND_NONE button here.
+	// At most forty tokens are named, so a mod with hundreds of them cannot flood the log.
+	// Shape follows MYSOREZ/GeneralsZH-Android-Port@fb5dbd2f.
+	static int s_reported = 0;
+	if (s_reported < 40) {
+		++s_reported;
+		(void)fprintf(stderr, "[gxini] CommandButton: unknown Command '%s' ignored (file '%s', line %u)\n",
+			token, ini->getFilename().str(), ini->getLineNum());
+	}
+	GUICommandType *command = (GUICommandType *)store;
+	*command = GUI_COMMAND_NONE;
+	return;
+#endif
 	throw INI_INVALID_DATA;
 
 }

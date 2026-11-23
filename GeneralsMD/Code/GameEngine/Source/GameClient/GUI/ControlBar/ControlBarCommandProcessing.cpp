@@ -156,6 +156,17 @@ CBCommandStatus ControlBar::processCommandUI( GameWindow *control,
 	if( commandButton == nullptr )
 		return CBC_COMMAND_NOT_USED;
 
+#if defined(__ANDROID__)
+	// GeneralsX @tweak OmO 23/11/2026 An unknown Command token is loaded as GUI_COMMAND_NONE
+	// (CommandButton::parseCommand), so make such a button inert here as well. Below this point
+	// a button acts through its options before its command type is examined: SINGLE_USE_COMMAND
+	// marks the object's single-use command as used, and COMMAND_OPTION_NEED_TARGET arms a
+	// cursor mode. Retail data contains no unknown token.
+	if( commandButton->getCommandType() == GUI_COMMAND_NONE ) {
+		return CBC_COMMAND_NOT_USED;
+	}
+#endif
+
 	// if the button is flashing, tell it to stop flashing
 	commandButton->setFlashCount(0);
 	setFlash( FALSE );
