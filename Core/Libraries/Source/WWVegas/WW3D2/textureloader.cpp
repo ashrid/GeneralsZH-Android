@@ -413,18 +413,30 @@ void TextureLoader::Validate_Texture_Size
 		poweroftwodepth=dx8caps.MaxVolumeExtent;
 	}
 
-	if (poweroftwowidth>poweroftwoheight)
+	// GeneralsX @bugfix OmO 22/11/2026 Ask the driver for its texture aspect ratio
+	// limit instead of assuming the 1:8 that mattered on GPUs 25 years ago. The old
+	// loop padded the smaller dimension of every texture wider or taller than 1:8, so
+	// the 1:16 binary stream textures of Lotus and Patriot never rendered correctly.
+	// D3DCAPS8 reports 0 when the device has no limit; this fork's DXVK reports 8192, so on
+	// Android the padding is effectively gone for every texture.
+	// Upstream reference: xezon, PR #2788
+	// https://github.com/TheSuperHackers/GeneralsGameCode/pull/2788
+	const unsigned maxTextureAspectRatio = dx8caps.MaxTextureAspectRatio;
+	if (maxTextureAspectRatio != 0)
 	{
-		while (poweroftwowidth/poweroftwoheight>8)
+		if (poweroftwowidth>poweroftwoheight)
 		{
-			poweroftwoheight*=2;
+			while (poweroftwowidth/poweroftwoheight > maxTextureAspectRatio)
+			{
+				poweroftwoheight*=2;
+			}
 		}
-	}
-	else
-	{
-		while (poweroftwoheight/poweroftwowidth>8)
+		else
 		{
-			poweroftwowidth*=2;
+			while (poweroftwoheight/poweroftwowidth > maxTextureAspectRatio)
+			{
+				poweroftwowidth*=2;
+			}
 		}
 	}
 
