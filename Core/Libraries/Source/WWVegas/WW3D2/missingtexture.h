@@ -30,5 +30,12 @@ public:
 	static void _Deinit();
 
 	static IDirect3DTexture8* _Get_Missing_Texture();		// Return a reference to missing texture
+	// GeneralsX @feature OmO 22/11/2026 Called when a texture ends up with the magenta
+	// placeholder because its load could not begin (TextureLoadTaskClass::
+	// Apply_Missing_Texture), naming the file and why. Deliberately not called from
+	// _Get_Missing_Texture(): TextureBaseClass::Is_Missing_Texture() calls that merely to
+	// compare pointers, so counting there counts queries, not failures. Placeholder
+	// surfaces (_Create_Missing_Surface) are not reported.
+	static void _Note_Substitution(const char* reason, const char* name);
 	static IDirect3DSurface8* _Create_Missing_Surface();	// Create new surface which contain missing texture image
 };

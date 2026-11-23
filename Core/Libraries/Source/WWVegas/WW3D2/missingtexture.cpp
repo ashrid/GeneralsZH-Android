@@ -21,6 +21,7 @@
 #include "texture.h"
 #include "dx8wrapper.h"
 #include <d3dx8core.h>
+#include <cstdio>
 
 static unsigned missing_image_width=128;
 static unsigned missing_image_height=128;
@@ -50,6 +51,37 @@ IDirect3DTexture8* MissingTexture::_Get_Missing_Texture()
 
 	_MissingTexture->AddRef();
 	return _MissingTexture;
+}
+
+// GeneralsX @feature OmO 22/11/2026 One report for every texture that ends up with the
+// magenta placeholder (the solid pink object a missing texture becomes). Before this, the
+// substitution was silent, so a report of "half the scene is pink" could not say which file
+// it was for. Mods reference textures the retail archives do not have; this line is how a
+// mod author finds the one that is missing. One caller: TextureLoadTaskClass::
+// Apply_Missing_Texture(), reached only when a load could not begin.
+//
+// Names are capped so a wholly broken asset set cannot flood the stderr log. The count
+// is not capped: it answers "one texture or the whole scene?", reported on a widening
+// interval so a healthy run stays quiet. Lines carry the [gxmiss] tag for grep.
+// Adapted from MYSOREZ/GeneralsZH-Android-Port@949d2dba and @d09fc785.
+void MissingTexture::_Note_Substitution(const char* reason, const char* name)
+{
+	static unsigned s_count = 0;
+	static unsigned s_next_report = 1;
+	static int s_named = 0;
+
+	++s_count;
+
+	if (s_named < 40) {
+		++s_named;
+		(void)fprintf(stderr, "[gxmiss] magenta substituted (%s): %s\n",
+			reason ? reason : "?", (name && *name) ? name : "(unnamed)");
+	}
+
+	if (s_count >= s_next_report) {
+		(void)fprintf(stderr, "[gxmiss] magenta substitutions so far: %u\n", s_count);
+		s_next_report = (s_count < 16) ? s_count + 1 : s_count * 2;
+	}
 }
 
 IDirect3DSurface8* MissingTexture::_Create_Missing_Surface()

@@ -1334,6 +1334,20 @@ void TextureLoadTaskClass::Apply_Missing_Texture()
 	{
 		return;
 	}
+
+	// GeneralsX @feature OmO 22/11/2026 Every texture whose load could not begin ends up here, so
+	// this is the one place that can name the file. The line goes to stderr, which is the
+	// engine's generals-stderr.log on Android. Counted only once the placeholder exists, so a
+	// device that cannot provide it is not reported as a substitution. The file is not probed
+	// again for a reason: reopening it here would run on the render thread for every failure,
+	// and the DDS reader rewrites the last three characters of the name it is given, which is
+	// out of bounds for a name that short. Adapted from
+	// MYSOREZ/GeneralsZH-Android-Port@949d2dba and @d09fc785: their thumbnail and file-loader
+	// sites are unreachable in this engine (the game disables texture thumbnails in
+	// W3DDisplay::init, and nothing calls the file-based _Create_DX8_Texture), and their early
+	// "no .dds" reason fired for textures that then loaded from .tga.
+	const StringClass& path = Texture->Get_Full_Path();
+	MissingTexture::_Note_Substitution("load could not begin", (const char*)path);
 	Apply(true);
 }
 
