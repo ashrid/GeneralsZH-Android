@@ -342,9 +342,32 @@ void ArchiveFileSystem::loadMods()
 	{
 		// GeneralsX @feature Claude 31/07/2026 retailScan=FALSE: selected-mod sweep loads the
 		// mod's archives in full (including a mod-provided INIZH.big), skipping nothing.
-		MAYBE_UNUSED Bool ret = loadBigFilesFromDirectory(TheGlobalData->m_modDir, "*.big", TRUE, /*retailScan=*/FALSE);
-		(void)ret;
-		DEBUG_ASSERTLOG(ret, ("loadBigFilesFromDirectory(%s) returned FALSE!", TheGlobalData->m_modDir.str()));
+		Bool ret = loadBigFilesFromDirectory(TheGlobalData->m_modDir, "*.big", TRUE, /*retailScan=*/FALSE);
+
+		// GeneralsX @feature OmO 22/11/2026 Also load "*.gib" from the mod directory.
+		// Community mods do not ship .big files: Rise of the Reds and everything else
+		// distributed through GenLauncher ships .gib, the same BIGF container under
+		// another extension, chosen so the retail game does not auto-load it. With only
+		// the *.big mask above, such a mod folder contained nothing this loader could
+		// see and -mod silently did nothing. The archive parser validates the BIGF
+		// header, not the file name, so the same call handles them.
+		//
+		// Order: after the mod's .big archives. A later load replaces an earlier file of
+		// the same name (loadIntoDirectoryTree with overwrite), so a mod's .gib archives
+		// take precedence over its .big archives. Among the .gib archives GenLauncher's
+		// rule applies (more leading '!' marks means higher priority); see
+		// StdBIGFileSystem::loadBigFilesFromDirectory. The .big archives keep the ascending
+		// name order this fork always used, where a plainer name wins over a '!'-prefixed one.
+		// Ported from l3ad3r1/GeneralsZH-Android@cbed49109.
+		Bool retGib = loadBigFilesFromDirectory(TheGlobalData->m_modDir, "*.gib", TRUE, /*retailScan=*/FALSE);
+
+		// GeneralsX @feature OmO 23/11/2026 Say so when the selected mod directory mounted nothing.
+		// Before, a wrong path, an empty folder, or a folder whose archives live in a subfolder
+		// (never mounted, see android.md section 11.2) failed silently. One line at load time; a
+		// mod made of loose files only prints it too, which is correct: it mounted no archive.
+		if (!ret && !retGib) {
+			(void)fprintf(stderr, "[gxbig] mod directory mounted no archives: %s\n", TheGlobalData->m_modDir.str());
+		}
 
 		// GeneralsX @feature Claude 10/07/2026 Task 13 Oracle review: push mod dir as
 		// loose-file fallback so unpacked assets (textures, INI) resolve without a .big.

@@ -113,8 +113,9 @@ struct GlobalDataGuard
 class RecordingArchiveFileSystem : public ArchiveFileSystem
 {
 public:
-	Bool lastRetailScan = TRUE;
+	Bool retailScanEverTrue = FALSE;
 	int loadBigCallCount = 0;
+	AsciiString masks[4];	// file mask of each call, in call order
 	ArchiveFile *openArchiveFile(const Char *) override { return nullptr; }
 	void closeArchiveFile(const Char *) override {}
 	void closeAllArchiveFiles() override {}
@@ -123,9 +124,12 @@ public:
 	void reset() override {}
 	void update() override {}
 	void closeAllFiles() override {}
-	Bool loadBigFilesFromDirectory(AsciiString, AsciiString, Bool, Bool retailScan) override
+	Bool loadBigFilesFromDirectory(AsciiString, AsciiString fileMask, Bool, Bool retailScan) override
 	{
-		lastRetailScan = retailScan;
+		retailScanEverTrue = retailScanEverTrue || retailScan;
+		if (loadBigCallCount < 4) {
+			masks[loadBigCallCount] = fileMask;
+		}
 		++loadBigCallCount;
 		return FALSE;
 	}
@@ -173,12 +177,15 @@ TEST_CASE("retailScan=FALSE: selected-mod sweep loads every archive (mod INIZH.b
 	REQUIRE(fs.opened.count("Mods/Xeno/x.big") == 1);
 }
 
-TEST_CASE("loadMods() wiring: selected-mod sweep passes retailScan=FALSE to loadBigFilesFromDirectory")
+// GeneralsX @feature OmO 22/11/2026 loadMods() scans the selected mod directory twice: "*.big"
+// first, then "*.gib" (GenLauncher mods). Both passes must pass retailScan=FALSE, and the order
+// matters because a later load replaces an earlier file of the same name.
+TEST_CASE("loadMods() wiring: selected-mod sweep scans *.big then *.gib with retailScan=FALSE")
 {
 	// Invokes the REAL ArchiveFileSystem::loadMods() with a recording subclass + a real GlobalData
 	// (m_modDir set, m_modBIG empty so the openArchiveFile branch is skipped). Asserts loadMods
-	// calls loadBigFilesFromDirectory exactly once with retailScan=FALSE — locking the call-site
-	// contract that fix B made explicit (ArchiveFileSystem.cpp:345).
+	// calls loadBigFilesFromDirectory exactly twice, in the order "*.big", "*.gib", both with
+	// retailScan=FALSE — locking the call-site contract (ArchiveFileSystem.cpp, loadMods()).
 	ensureMemInit();
 	GlobalData gd;
 	GlobalDataGuard gdg;
@@ -193,6 +200,8 @@ TEST_CASE("loadMods() wiring: selected-mod sweep passes retailScan=FALSE to load
 	RecordingArchiveFileSystem afs;
 	afs.loadMods();
 
-	REQUIRE(afs.loadBigCallCount == 1);
-	REQUIRE_FALSE(afs.lastRetailScan);
+	REQUIRE(afs.loadBigCallCount == 2);
+	REQUIRE_FALSE(afs.retailScanEverTrue);
+	REQUIRE(afs.masks[0] == "*.big");
+	REQUIRE(afs.masks[1] == "*.gib");
 }
