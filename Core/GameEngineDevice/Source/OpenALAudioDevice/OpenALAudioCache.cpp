@@ -31,13 +31,25 @@ OpenALAudioFileCache::OpenALAudioFileCache() : m_maxSize(14*1024*1024), m_curren
 Bool OpenALAudioFileCache::decodeFFmpeg(OpenAudioFile* file)
 {
 	std::vector<uint8_t> audioData;
-	auto on_frame = [&audioData](AVFrame* frame, int stream_idx, int stream_type, void* user_data) {
+	// GeneralsX @bugfix Claude 01/10/2026 Reject decoded PCM beyond cache cap before publication.
+	// Compressed MP3/OGG files can decode to 10-20x their file size; without this
+	// cap the vector grows unbounded until Scudo fails to map memory, crashing the
+	// process mid-gameplay when many sound effects accumulate.
+	const size_t maxDecodedBytes = m_maxSize;
+	bool overflow = false;
+	auto on_frame = [&audioData, maxDecodedBytes, &overflow](AVFrame* frame, int stream_idx, int stream_type, void* user_data) {
 		OpenAudioFile* file = static_cast<OpenAudioFile*>(user_data);
-		if (stream_type != AVMEDIA_TYPE_AUDIO) {
+		if (stream_type != AVMEDIA_TYPE_AUDIO || overflow) {
 			return;
 		}
 
 		const int frame_data_size = file->m_ffmpegFile->getSizeForSamples(frame->nb_samples);
+		if (audioData.size() + frame_data_size > maxDecodedBytes) {
+			overflow = true;
+			DEBUG_LOG(("Audio decode rejected: decoded PCM at %zu bytes exceeds cache cap %zu bytes\n",
+				audioData.size(), maxDecodedBytes));
+			return;
+		}
 		audioData.reserve(audioData.size() + frame_data_size);
 
 		if (av_sample_fmt_is_planar(static_cast<AVSampleFormat>(frame->format))) {
@@ -62,7 +74,10 @@ Bool OpenALAudioFileCache::decodeFFmpeg(OpenAudioFile* file)
 	file->m_ffmpegFile->setUserData(file);
 
 	// Read all packets inside the file
-	while (file->m_ffmpegFile->decodePacket()) {
+	while (!overflow && file->m_ffmpegFile->decodePacket()) {
+	}
+	if (overflow) {
+		return FALSE;
 	}
 
 	// Fill the buffer with the audio data
@@ -155,8 +170,6 @@ ALuint OpenALAudioFileCache::getBufferForFile(const OpenFileInfo &fileInfo)
 		return 0;
 	}
 
-	UnsignedInt fileSize = file->size();
-
 	OpenAudioFile openedAudioFile;
 	alGenBuffers(1, &openedAudioFile.m_buffer);
 	openedAudioFile.m_eventInfo = eventToOpenFrom ? eventToOpenFrom->getAudioEventInfo() : NULL;
@@ -183,7 +196,6 @@ ALuint OpenALAudioFileCache::getBufferForFile(const OpenFileInfo &fileInfo)
 
 	openedAudioFile.m_ffmpegFile->close();
 
-	openedAudioFile.m_fileSize = fileSize;
 	m_currentlyUsedSize += openedAudioFile.m_fileSize;
 	if (m_currentlyUsedSize > m_maxSize) {
 		DEBUG_LOG(("Audio Cache is full, trying to free some space\n"));
@@ -196,6 +208,8 @@ ALuint OpenALAudioFileCache::getBufferForFile(const OpenFileInfo &fileInfo)
 		}
 	}
 
+	// GeneralsX @bugfix Sisyphus 01/10/2026 Count the caller's reference like Miles does; a zero count let eviction delete buffers still attached to playing sources.
+	openedAudioFile.m_openCount = 1;
 	m_openFiles[strToFind] = openedAudioFile;
 	return openedAudioFile.m_buffer;
 }

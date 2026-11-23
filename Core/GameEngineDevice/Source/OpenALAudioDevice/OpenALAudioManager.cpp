@@ -1680,7 +1680,13 @@ void OpenALAudioManager::notifyOfAudioCompletion(UnsignedInt audioCompleted, Uns
 	playing->m_audioEventRTS->advanceNextPlayPortion();
 	if (playing->m_audioEventRTS->getNextPlayPortion() != PP_Done) {
 		if (playing->m_type == PAT_Sample) {
-			closeBuffer(playing->m_bufferHandle);	// close it so as not to leak it.
+			// GeneralsX @bugfix Sisyphus 01/10/2026 Detach the finished buffer before releasing it so cache eviction never deletes an attached buffer or matches this transitioning sample.
+			ALuint oldBuffer = playing->m_bufferHandle;
+			playing->m_bufferHandle = 0;
+			if (playing->m_source) {
+				alSourcei(playing->m_source, AL_BUFFER, 0);
+			}
+			closeBuffer(oldBuffer);	// close it so as not to leak it.
 			playing->m_bufferHandle = playSample(playing->m_audioEventRTS, playing);
 
 			// If we don't have a file now, then we should drop to the stopped status so that 
@@ -1690,7 +1696,13 @@ void OpenALAudioManager::notifyOfAudioCompletion(UnsignedInt audioCompleted, Uns
 			}
 		}
 		else if (playing->m_type == PAT_3DSample) {
-			closeBuffer(playing->m_bufferHandle);	// close it so as not to leak it.
+			// GeneralsX @bugfix Sisyphus 01/10/2026 Detach the finished buffer before releasing it so cache eviction never deletes an attached buffer or matches this transitioning sample.
+			ALuint oldBuffer = playing->m_bufferHandle;
+			playing->m_bufferHandle = 0;
+			if (playing->m_source) {
+				alSourcei(playing->m_source, AL_BUFFER, 0);
+			}
+			closeBuffer(oldBuffer);	// close it so as not to leak it.
 			playing->m_bufferHandle = playSample3D(playing->m_audioEventRTS, playing);
 
 			// If we don't have a file now, then we should drop to the stopped status so that 
@@ -2908,8 +2920,13 @@ Real OpenALAudioManager::getEffectiveVolume(AudioEventRTS* event) const
 //-------------------------------------------------------------------------------------------------
 Bool OpenALAudioManager::startNextLoop(PlayingAudio* looping)
 {
-	closeBuffer(looping->m_bufferHandle);
+	// GeneralsX @bugfix Sisyphus 01/10/2026 Detach the finished loop buffer before releasing it so cache eviction never deletes an attached buffer or matches this transitioning sample.
+	ALuint oldBuffer = looping->m_bufferHandle;
 	looping->m_bufferHandle = 0;
+	if (looping->m_source) {
+		alSourcei(looping->m_source, AL_BUFFER, 0);
+	}
+	closeBuffer(oldBuffer);
 
 	if (looping->m_requestStop) {
 		return false;

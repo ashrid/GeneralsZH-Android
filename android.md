@@ -903,6 +903,35 @@ arm64-android (upstream vcpkg issue microsoft/vcpkg#33963). So real audio requir
 opensl backend ✅ done (f9775f3bd), (2) a working FFmpeg build for arm64 (upstream-blocked),
 (3) streaming to avoid the OOM. The backend fix is in place for when FFmpeg is available.
 
+**Update 2026-10-01:** the standalone Android build now finds the staged static Android FFmpeg
+libraries and enables the audio-only decoder even though general FFmpeg/video support remains
+off. Static audio caching is restored with a 14 MiB decoded-PCM limit. A sample that would
+exceed the limit is rejected before `alBufferData`; successful cache entries record decoded
+bytes rather than compressed archive size. This bounds each cached sample but is not streaming,
+and on-device audibility still requires device verification.
+
+**On-device verification 2026-10-01 (Lenovo TB322FC, Android 16):** the installed
+`base.apk` SHA-256 matched the host APK, the process remained alive for more than three minutes,
+and the Zero Hour main menu rendered with XenoForce active. No fatal signal, Scudo failure, or
+OOM appeared. The new passive telemetry format was present with no stale `DMA budget=` field;
+RSS stabilized near 615 MiB. OpenAL selected the Oboe backend. Audio validation is not yet clean:
+OpenAL emitted 59 `AL_INVALID_OPERATION` warnings for attempts to delete in-use buffers during a
+24-second burst. The decoded-size cache accounting increases eviction pressure, so active/fading
+buffer ownership must be reviewed before this audio lane is considered verified. The 14 MiB
+single-sample rejection path was not exercised, and audibility was not assessed.
+
+**In-use buffer deletion fixed 2026-10-01.** Root cause: `OpenALAudioFileCache::getBufferForFile`
+inserted new entries with `m_openCount = 0` (Miles sets 1). The first player of every file held an
+uncounted buffer, so eviction's "refcount 0" pass deleted buffers still attached to playing sources,
+and that player's later `closeBuffer` wrapped the unsigned count to 2^32-1. Fix: set
+`m_openCount = 1` before insertion. Separately, the three sample-transition sites
+(`notifyOfAudioCompletion` 2D/3D, `startNextLoop`) now clear `m_bufferHandle`, detach `AL_BUFFER`,
+and only then `closeBuffer`, so eviction cannot match or delete a transitioning sample's buffer.
+The detach-only build still logged 78 warnings in 120 s, first at about 85 s; the refcount fix is what
+removed them. Verified with installed APK SHA-256 `ad7ef316…06f0ba` (host = device), XenoForce
+main menu, 180 s: 0 `Deleting in-use buffer`, 0 OpenAL errors, 0 fatal signals, RSS ~629 MiB.
+Not verified: in-match audio load, audibility, 14 MiB rejection path.
+
 ### 10.11 Skirmish AI restored — SAF script import + on-device verification (2026-07-30, Lenovo TB322FC / Android 16)
 
 The neutral AI was caused by a missing loose `Data/Scripts/SkirmishScripts.scb`. Android 16
