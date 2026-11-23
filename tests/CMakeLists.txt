@@ -230,6 +230,16 @@ target_compile_features(archive_filter_test PRIVATE cxx_std_20)
 target_compile_definitions(archive_filter_test PRIVATE __ANDROID__)
 add_test(NAME archive_filter_test COMMAND archive_filter_test)
 
+# GeneralsX @feature OmO 22/11/2026 INIException copy-semantics test (ini_exception_test.cpp).
+# Locks the deep copy that stops a catch-by-value from double-freeing the message.
+# Pure header + doctest, so like archive_filter_test it needs only one include path.
+# Add -fsanitize=address to CMAKE_CXX_FLAGS for a run that fails on any double free.
+add_executable(ini_exception_test ini_exception_test.cpp)
+target_include_directories(ini_exception_test PRIVATE ${CMAKE_SOURCE_DIR}/GeneralsMD/Code/GameEngine/Include)
+target_link_libraries(ini_exception_test PRIVATE doctest::doctest)
+target_compile_features(ini_exception_test PRIVATE cxx_std_20)
+add_test(NAME ini_exception_test COMMAND ini_exception_test)
+
 # GeneralsX @feature Claude 31/07/2026 Integration test for the retailScan wiring. Compiles the
 # REAL StdBIGFileSystem.cpp with -D__ANDROID__ for this target only (same per-TU technique as
 # android_fallback_test), so loadBigFilesFromDirectory runs the genuine Android filter branch on

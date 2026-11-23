@@ -863,7 +863,11 @@ void GameEngine::init()
 			RELEASE_CRASHLOCALIZED("ERROR:D3DFailurePrompt", "ERROR:D3DFailureMessage");
 		}
 	}
-	catch (INIException e)
+	// GeneralsX @bugfix OmO 22/11/2026 Catch by const reference. INIException owns a
+	// heap buffer, so a by-value catch copies the pointer and both objects free it: a
+	// double free while the parse error is being reported. The class now deep-copies
+	// too (INIException.h); not copying at all is the cheaper half of the fix.
+	catch (const INIException& e)
 	{
 		if (e.mFailureMessage)
 			RELEASE_CRASH((e.mFailureMessage));
@@ -1095,7 +1099,8 @@ void GameEngine::execute()
 					// compute a frame
 					update();
 				}
-				catch (INIException e)
+				// GeneralsX @bugfix OmO 22/11/2026 Catch by const reference here too; see GameEngine::init().
+				catch (const INIException& e)
 				{
 					// Release CRASH doesn't return, so don't worry about executing additional code.
 					if (e.mFailureMessage)

@@ -656,7 +656,8 @@ void GameEngine::init()
 			RELEASE_CRASHLOCALIZED("ERROR:D3DFailurePrompt", "ERROR:D3DFailureMessage");
 		}
 	}
-	catch (INIException e)
+	// GeneralsX @bugfix OmO 23/11/2026 Catch by const reference, backported from the Zero Hour engine.
+	catch (const INIException& e)
 	{
 		if (e.mFailureMessage)
 			RELEASE_CRASH((e.mFailureMessage));
@@ -888,7 +889,8 @@ void GameEngine::execute()
 					// compute a frame
 					update();
 				}
-				catch (INIException e)
+				// GeneralsX @bugfix OmO 23/11/2026 Catch by const reference; see GameEngine::init().
+				catch (const INIException& e)
 				{
 					// Release CRASH doesn't return, so don't worry about executing additional code.
 					if (e.mFailureMessage)

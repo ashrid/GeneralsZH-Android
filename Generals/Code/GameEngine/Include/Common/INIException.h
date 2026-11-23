@@ -27,6 +27,10 @@
 // Desc:   INI Exception class. Thrown when INIs fail to read.
 ///////////////////////////////////////////////////////////////////////////////////////////////////
 
+// GeneralsX @bugfix OmO 23/11/2026 Self-contained: the class uses strlen and
+// strcpy, which every includer so far only had because PreRTS.h came first.
+#include <cstring>
+
 class INIException
 {
 	// This is a stack based exception class. It is used to output useful information
@@ -41,6 +45,31 @@ public:
 			mFailureMessage = new char[strlen(errorMessage) + 1];
 			strcpy(mFailureMessage, errorMessage);
 		}
+	}
+
+	// GeneralsX @bugfix OmO 23/11/2026 Deep copy, backported from the Zero Hour engine. Without
+	// these two, the compiler-generated copy constructor and assignment share mFailureMessage
+	// between two objects, and both destructors delete[] the same block: a double free,
+	// raised by Scudo as an abort, at the moment an INI parse error is being reported.
+	INIException(const INIException& other) : mFailureMessage(nullptr)
+	{
+		if (other.mFailureMessage) {
+			mFailureMessage = new char[strlen(other.mFailureMessage) + 1];
+			strcpy(mFailureMessage, other.mFailureMessage);
+		}
+	}
+
+	INIException& operator=(const INIException& other)
+	{
+		if (this != &other) {
+			delete [] mFailureMessage;
+			mFailureMessage = nullptr;
+			if (other.mFailureMessage) {
+				mFailureMessage = new char[strlen(other.mFailureMessage) + 1];
+				strcpy(mFailureMessage, other.mFailureMessage);
+			}
+		}
+		return *this;
 	}
 
 	~INIException()
