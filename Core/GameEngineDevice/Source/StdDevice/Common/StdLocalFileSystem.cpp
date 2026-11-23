@@ -27,8 +27,10 @@
 ////////////////////////////////////////////////////////////
 
 #include "Common/AsciiString.h"
-#include "Common/GameMemory.h"
-#include "Common/PerfTimer.h"
+// GeneralsX @refactor OmO 22/11/2026 Dropped "Common/GameMemory.h" and "Common/PerfTimer.h"
+// from this file: it has no allocation, no perf-timer code beyond commented-out lines, and
+// nothing else those headers provide. Verified by compiling the file with and without them,
+// with the memory pool off and on.
 #include "StdDevice/Common/StdLocalFileSystem.h"
 #include "StdDevice/Common/StdLocalFile.h"
 
