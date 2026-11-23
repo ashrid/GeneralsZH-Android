@@ -239,6 +239,63 @@ target_include_directories(ini_exception_test PRIVATE ${CMAKE_SOURCE_DIR}/Genera
 target_link_libraries(ini_exception_test PRIVATE doctest::doctest)
 target_compile_features(ini_exception_test PRIVATE cxx_std_20)
 add_test(NAME ini_exception_test COMMAND ini_exception_test)
+# GeneralsX @feature OmO 23/11/2026 INI parse-order test (ini_load_order_test.cpp). Runs the
+# REAL INI::loadDirectory over a mixed retail-archive / GameData-loose / mod-archive /
+# mod-loose tree with the REAL composite FileSystem, compiling StdLocalFileSystem.cpp with
+# -D__ANDROID__ (the android_fallback_test per-TU technique) so the Android loose listing is
+# live on the Linux host; stub archives stand in for the .big files. Locks the five contracts
+# of the 23/11/2026 file-loading fix: one listing entry per logical file, the exact parse
+# order, loose-wins resolution precedence, exact-case twin preference, and the
+# existence-cache clear around a late archive mount.
+add_executable(ini_load_order_test
+    ini_load_order_test.cpp
+    ${CMAKE_SOURCE_DIR}/Core/GameEngineDevice/Source/StdDevice/Common/StdLocalFileSystem.cpp
+)
+set_source_files_properties(
+    ${CMAKE_SOURCE_DIR}/Core/GameEngineDevice/Source/StdDevice/Common/StdLocalFileSystem.cpp
+    PROPERTIES COMPILE_OPTIONS "-include;Utility/CppMacros.h;-D__ANDROID__"
+)
+target_include_directories(ini_load_order_test PRIVATE
+    ${CMAKE_SOURCE_DIR}/GeneralsMD/Code/GameEngine/Include/Precompiled
+    ${CMAKE_SOURCE_DIR}/Generals/Code/GameEngine/Include/Precompiled
+    ${CMAKE_SOURCE_DIR}/Core/GameEngine/Include
+    ${CMAKE_SOURCE_DIR}/Core/GameEngineDevice/Include
+    ${CMAKE_SOURCE_DIR}/Core/Libraries/Include
+    ${CMAKE_SOURCE_DIR}/Core/Libraries/Source/Compression
+    ${CMAKE_SOURCE_DIR}/Core/Libraries/Source/WWVegas
+    ${CMAKE_SOURCE_DIR}/Core/Libraries/Source/WWVegas/WW3D2
+    ${CMAKE_SOURCE_DIR}/Core/Libraries/Source/WWVegas/WWAudio
+    ${CMAKE_SOURCE_DIR}/Core/Libraries/Source/WWVegas/WWDebug
+    ${CMAKE_SOURCE_DIR}/Core/Libraries/Source/WWVegas/WWLib
+    ${CMAKE_SOURCE_DIR}/Core/Libraries/Source/WWVegas/WWMath
+    ${CMAKE_SOURCE_DIR}/Core/Libraries/Source/WWVegas/WWSaveLoad
+    ${CMAKE_SOURCE_DIR}/Dependencies/Utility
+    ${CMAKE_SOURCE_DIR}/Generals/Code/CompatLib/Include
+    ${CMAKE_SOURCE_DIR}/GeneralsMD/Code/CompatLib/Include
+    ${CMAKE_SOURCE_DIR}/GeneralsMD/Code/GameEngine/Include
+    ${CMAKE_SOURCE_DIR}/GeneralsMD/Code/Libraries/Source/WWVegas
+    ${CMAKE_SOURCE_DIR}/GeneralsMD/Code/Libraries/Source/WWVegas/WW3D2
+    ${CMAKE_SOURCE_DIR}/resources/gitinfo
+    ${CMAKE_BINARY_DIR}/_deps/dxvk-src/include/dxvk
+    ${CMAKE_BINARY_DIR}/_deps/dxvk-src/usr/include
+    ${CMAKE_BINARY_DIR}/_deps/dxvk-src/usr/include/dxvk
+    ${CMAKE_BINARY_DIR}/_deps/gamespy-src/include
+    ${CMAKE_BINARY_DIR}/_deps/gamespy-src/include/gamespy
+    ${CMAKE_BINARY_DIR}/_deps/lzhl-src/CompLibHeader
+    ${CMAKE_BINARY_DIR}/_deps/sdl3-build/include-revision
+    ${CMAKE_BINARY_DIR}/_deps/sdl3-src/include
+)
+target_link_libraries(ini_load_order_test PRIVATE doctest::doctest z_gameengine z_gameenginedevice zi_always d3dx8 core_profile_legacy corei_gameengine_public)
+target_compile_features(ini_load_order_test PRIVATE cxx_std_20)
+target_compile_definitions(ini_load_order_test PRIVATE
+    RTS_ZEROHOUR RTS_RELEASE _UNIX
+    SAGE_USE_SDL SAGE_USE_OPENAL SAGE_USE_GLM SAGE_UPDATE_CHECK
+    IG_DEBUG_STACKTRACE
+    DISABLE_MEMORYPOOL_CHECKPOINTING DISABLE_MEMORYPOOL_STACKTRACE
+    HAVE_STRLCAT HAVE_STRLCPY HAVE_WCSLCAT HAVE_WCSLCPY
+    CURL_STATICLIB NDEBUG
+)
+add_test(NAME ini_load_order_test COMMAND ini_load_order_test)
 
 # GeneralsX @feature Claude 31/07/2026 Integration test for the retailScan wiring. Compiles the
 # REAL StdBIGFileSystem.cpp with -D__ANDROID__ for this target only (same per-TU technique as
