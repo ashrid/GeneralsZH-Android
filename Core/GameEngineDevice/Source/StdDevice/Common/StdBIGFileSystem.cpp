@@ -660,6 +660,41 @@ void StdBIGFileSystem::closeAllArchiveFiles() {
 void StdBIGFileSystem::closeAllFiles() {
 }
 
+// GeneralsX @feature OmO 23/11/2026 Number of leading '!' marks in a file name. Zero for a name
+// without marks. Pure pointer walk: no allocation.
+static unsigned int LeadingMarkCount(const char* path)
+{
+	if (path == nullptr) {
+		return 0;
+	}
+	const char* name = path;
+	for (const char* p = path; *p != '\0'; ++p) {
+		if (*p == '/' || *p == '\\') {
+			name = p + 1;
+		}
+	}
+	unsigned int count = 0;
+	while (name[count] == '!') {
+		++count;
+	}
+	return count;
+}
+
+// GeneralsX @feature OmO 23/11/2026 The part of a path after the last separator.
+static const char* BaseNameOf(const char* path)
+{
+	if (path == nullptr) {
+		return "";
+	}
+	const char* name = path;
+	for (const char* p = path; *p != '\0'; ++p) {
+		if (*p == '/' || *p == '\\') {
+			name = p + 1;
+		}
+	}
+	return name;
+}
+
 Bool StdBIGFileSystem::loadBigFilesFromDirectory(AsciiString dir, AsciiString fileMask, Bool overwrite, Bool retailScan) {
 #if !defined(__ANDROID__) && !RTS_ZEROHOUR
 	(void)retailScan; // consumed only by the __ANDROID__ and RTS_ZEROHOUR branches below
@@ -669,43 +704,97 @@ Bool StdBIGFileSystem::loadBigFilesFromDirectory(AsciiString dir, AsciiString fi
 	TheLocalFileSystem->getFileListInDirectory(dir, "", fileMask, filenameList, TRUE);
 
 	Bool actuallyAdded = FALSE;
-	FilenameListIter it = filenameList.begin();
-	while (it != filenameList.end()) {
+
+	// GeneralsX @feature OmO 23/11/2026 Load order inside a selected mod directory for ".gib".
+	// GenLauncher mods give an archive more leading exclamation marks for higher priority, and
+	// the later-mounted copy of a file wins (loadIntoDirectoryTree with overwrite). The listing
+	// is sorted by name, so ascending order would mount the most marked archive first and let a
+	// plainer one override it. Visit plain names first, then one mark, two, and so on; within a
+	// level the listing order stands. ".big" keeps the order this fork always used, so nothing
+	// changes for mods already verified with it.
+	const Bool priorityOrder = !retailScan && fileMask.endsWithNoCase(".gib");
+
+	// GeneralsX @feature OmO 23/11/2026 One line per sweep for a selected mod: how many of its
+	// archives mounted and the first twelve names. DEBUG_LOG is compiled out of release builds,
+	// so without it a mod whose archives silently fail to mount leaves no trace in the engine
+	// log. An archive that cannot be opened is named on its own line, in any sweep. Retail
+	// discovery is not listed (about twenty archives every launch, nothing to report unless one
+	// fails). Shape follows MYSOREZ/GeneralsZH-Android-Port@7ff39097.
+	int mountedInSweep = 0;
+	Bool mountLineOpen = FALSE;
+
+	for (unsigned int markLevel = 0;; ++markLevel) {
+		Bool marksAboveLevel = FALSE;
+		FilenameListIter it = filenameList.begin();
+		while (it != filenameList.end()) {
+			const unsigned int marks = LeadingMarkCount(it->str());
+			if (priorityOrder && marks != markLevel) {
+				if (marks > markLevel) {
+					marksAboveLevel = TRUE;
+				}
+				it++;
+				continue;
+			}
 #if defined(__ANDROID__)
-		// GeneralsX @feature Claude 31/07/2026 Android mod-file hierarchy. During primary
-		// (retail) discovery (retailScan=TRUE) exclude the scan root's top-level Mods/ subtree so
-		// inactive mods are never mounted, and apply the Data/INI/INIZH.big duplicate CRC skip
-		// only to retail discovery (a selected mod's own INIZH.big must load). The selected-mod
-		// sweep calls this with retailScan=FALSE and skips nothing. Pure fixed-buffer predicate
-		// (no std::filesystem — Scudo heap-corruption hazard on Android; see androidLooseFileHit).
-		if (GeneralsX_ShouldSkipArchiveEntry(it->str(), dir.str(), retailScan)) {
-			it++;
-			continue;
-		}
+			// GeneralsX @feature Claude 31/07/2026 Android mod-file hierarchy. During primary
+			// (retail) discovery (retailScan=TRUE) exclude the scan root's top-level Mods/ subtree so
+			// inactive mods are never mounted, and apply the Data/INI/INIZH.big duplicate CRC skip
+			// only to retail discovery (a selected mod's own INIZH.big must load). The selected-mod
+			// sweep calls this with retailScan=FALSE and skips nothing. Pure fixed-buffer predicate
+			// (no std::filesystem — Scudo heap-corruption hazard on Android; see androidLooseFileHit).
+			if (GeneralsX_ShouldSkipArchiveEntry(it->str(), dir.str(), retailScan)) {
+				it++;
+				continue;
+			}
 	#elif RTS_ZEROHOUR
-		// TheSuperHackers @bugfix bobtista 18/11/2025 Skip duplicate INIZH.big in Data\INI to prevent CRC mismatches.
-		// English, Chinese, and Korean SKUs shipped with two INIZH.big files (one in Run directory, one in Run\Data\INI).
-		// The DeleteFile cleanup doesn't work on EA App/Origin installs because the folder is not writable, so we skip loading it instead.
-		// GeneralsX @feature Claude 31/07/2026 Gate on retailScan: the duplicate-CRC skip applies to retail
-		// discovery only. A selected mod's own INIZH.big must still load during the mod sweep
-		// (retailScan=FALSE), matching the Android filter's contract (generals-mods.md "INIZH.big Rule").
-		if (retailScan && (it->endsWithNoCase("Data\\INI\\INIZH.big") || it->endsWithNoCase("Data/INI/INIZH.big"))) {
+			// TheSuperHackers @bugfix bobtista 18/11/2025 Skip duplicate INIZH.big in Data\INI to prevent CRC mismatches.
+			// English, Chinese, and Korean SKUs shipped with two INIZH.big files (one in Run directory, one in Run\Data\INI).
+			// The DeleteFile cleanup doesn't work on EA App/Origin installs because the folder is not writable, so we skip loading it instead.
+			// GeneralsX @feature Claude 31/07/2026 Gate on retailScan: the duplicate-CRC skip applies to retail
+			// discovery only. A selected mod's own INIZH.big must still load during the mod sweep
+			// (retailScan=FALSE), matching the Android filter's contract (generals-mods.md "INIZH.big Rule").
+			if (retailScan && (it->endsWithNoCase("Data\\INI\\INIZH.big") || it->endsWithNoCase("Data/INI/INIZH.big"))) {
+				it++;
+				continue;
+			}
+#endif
+
+			ArchiveFile *archiveFile = openArchiveFile((*it).str());
+
+			if (archiveFile != nullptr) {
+				DEBUG_LOG(("StdBIGFileSystem::loadBigFilesFromDirectory - loading %s into the directory tree.", (*it).str()));
+				loadIntoDirectoryTree(archiveFile, overwrite);
+				m_archiveFileMap[(*it)] = archiveFile;
+				DEBUG_LOG(("StdBIGFileSystem::loadBigFilesFromDirectory - %s inserted into the archive file map.", (*it).str()));
+				if (!retailScan) {
+					if (!mountLineOpen) {
+						(void)fprintf(stderr, "[gxbig] mod archives mounted for %s:", fileMask.str());
+						mountLineOpen = TRUE;
+					}
+					++mountedInSweep;
+					if (mountedInSweep <= 12) {
+						(void)fprintf(stderr, " %s", BaseNameOf((*it).str()));
+					}
+				}
+				actuallyAdded = TRUE;
+			} else {
+				// GeneralsX @feature OmO 22/11/2026 Every archive that was found but could not be opened
+				// is named, in any sweep.
+				(void)fprintf(stderr, "[gxbig] FAILED TO OPEN archive: %s\n", (*it).str());
+			}
+
 			it++;
-			continue;
 		}
-	#endif
-
-		ArchiveFile *archiveFile = openArchiveFile((*it).str());
-
-		if (archiveFile != nullptr) {
-			DEBUG_LOG(("StdBIGFileSystem::loadBigFilesFromDirectory - loading %s into the directory tree.", (*it).str()));
-			loadIntoDirectoryTree(archiveFile, overwrite);
-			m_archiveFileMap[(*it)] = archiveFile;
-			DEBUG_LOG(("StdBIGFileSystem::loadBigFilesFromDirectory - %s inserted into the archive file map.", (*it).str()));
-			actuallyAdded = TRUE;
+		if (!priorityOrder || !marksAboveLevel) {
+			break;
 		}
+	}
 
-		it++;
+	if (mountLineOpen) {
+		if (mountedInSweep > 12) {
+			(void)fprintf(stderr, " ... (+%d more)", mountedInSweep - 12);
+		}
+		(void)fprintf(stderr, "\n");
 	}
 
 	return actuallyAdded;
