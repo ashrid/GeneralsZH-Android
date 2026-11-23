@@ -305,6 +305,7 @@
                 "SAGE_DXVK_USE_LOCAL_FORK": "ON",
                 "SAGE_UPDATE_CHECK": "OFF",
                 "RTS_CRASHDUMP_ENABLE": "OFF",
+                "RTS_GAMEMEMORY_ENABLE": "OFF",
                 "RTS_BUILD_OPTION_FFMPEG": "OFF",
                 "SAGE_ANDROID_FFMPEG_DIR": "${sourceDir}/build/ffmpeg-android",
                 "RTS_BUILD_OPTION_SAGE_PATCH": "OFF",

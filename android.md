@@ -780,6 +780,13 @@ exceeds 512 MB) had two CRITICAL bugs found by Oracle review, both fixed (commit
 (alphabetical path), NOT true LRU — no access tracking exists. It runs on the allocating
 thread (main game thread in practice on Android); not safe to call from other threads.
 
+**Superseded 2026-10-01:** Android now forces `RTS_GAMEMEMORY_ENABLE=OFF` in both the
+`android-vulkan` preset and Gradle's independent CMake arguments. `GameMemoryNull` is again a
+passive `malloc`/`free` allocator: it no longer maintains a 512 MiB process-budget counter or
+evicts archives during allocation. The RSS/file-descriptor sampler remains diagnostic only.
+This removes the invalid assumption that allocator-local byte counts represent total Android
+process memory.
+
 ### 10.9 Verification matrix — PENDING (on-device runbook)
 
 The logcat matrix below has NOT been run (no device connected). When a tablet is

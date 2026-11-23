@@ -26,29 +26,18 @@
 #endif
 
 #include "Common/GameMemoryNull.h"
-#include "Common/ArchiveFileSystem.h"
 
 // GeneralsX @feature Claude 10/07/2026 Task 7 (D2): always-on RSS/fd telemetry for Android.
 // Logs process RSS (getrusage ru_maxrss — bionic reports KB, same as POSIX/glibc),
-// open fd count (/proc/self/fd), fd ceiling (getrlimit RLIMIT_NOFILE), and the DMA net
-// budget/peak — every ~30s via a background thread. Serves the memory-footprint
-// investigation (the iOS ~3GB question) and is a prerequisite for D6 (memory budget + LRU).
+// open fd count (/proc/self/fd), and fd ceiling (getrlimit RLIMIT_NOFILE)
+// every ~30s via a background thread.
 #if defined(__ANDROID__)
 #include <sys/resource.h>
 #include <dirent.h>
 #include <unistd.h>
 #include <pthread.h>
-#include <atomic>
 #include <android/log.h>
 #define MEMORY_TELEMETRY_ENABLED 1
-#define CNC_MEMORY_BUDGET_BYTES (512LL * 1024 * 1024) // 512 MB default budget
-static std::atomic<long> theCurrentBudgetBytes(0);
-// GeneralsX @bugfix Claude 10/07/2026 Task 11 Oracle review: exhausted flag prevents
-// eviction storm — archives use global new/delete (not DMA), so evicting them does
-// not decrement theCurrentBudgetBytes. Without this guard, every DMA allocation over
-// budget would re-trigger eviction forever. Hysteresis: re-arm at 80% of threshold.
-static std::atomic<bool> theEvictionExhausted(false);
-static std::atomic<long> thePeakBudgetBytes(0);
 
 static void sampleProcessTelemetry()
 {
@@ -63,11 +52,9 @@ static void sampleProcessTelemetry()
 	struct rlimit rl;
 	getrlimit(RLIMIT_NOFILE, &rl);
 
-	long budget = theCurrentBudgetBytes.load();
-	long peak = thePeakBudgetBytes.load();
 	__android_log_print(ANDROID_LOG_INFO, "GeneralsX",
-		"TELEMETRY: RSS=%ld KB (%.1f MB)  fds=%ld/%ld  DMA budget=%ld B (%.1f MB)  peak=%ld B (%.1f MB)",
-		rss, rss / 1024.0, fdCount, (long)rl.rlim_cur, budget, budget / 1048576.0, peak, peak / 1048576.0);
+		"TELEMETRY: RSS=%ld KB (%.1f MB)  fds=%ld/%ld",
+		rss, rss / 1024.0, fdCount, (long)rl.rlim_cur);
 }
 
 static void *telemetrySamplerThread(void *)
@@ -97,29 +84,12 @@ DynamicMemoryAllocator *TheDynamicMemoryAllocator = nullptr;
 
   added code to make sure we're on a DWord boundary, throw exception if not
 */
+// GeneralsX @refactor 01/10/2026 Allocator paths must not unmount live mod content.
 void *DynamicMemoryAllocator::allocateBytesDoNotZeroImplementation(Int numBytes)
 {
 	void *p = malloc(numBytes);
 	if (p == nullptr)
 		throw ERROR_OUT_OF_MEMORY;
-#if defined(__ANDROID__)
-	// GeneralsX @feature Claude 10/07/2026 Task 7: track net DMA budget + peak.
-	long cur = (theCurrentBudgetBytes += (long)numBytes);
-	long prevPeak = thePeakBudgetBytes.load();
-	while (cur > prevPeak && !thePeakBudgetBytes.compare_exchange_weak(prevPeak, cur)) {}
-	// GeneralsX @feature Claude 10/07/2026 Task 11 (D6): evict first mod archive if budget exceeded.
-	// Skipped once exhausted (nothing left to evict); re-arms via hysteresis at 80% threshold.
-	if (cur > CNC_MEMORY_BUDGET_BYTES && !theEvictionExhausted.load() && TheArchiveFileSystem != nullptr)
-	{
-		Bool evicted = TheArchiveFileSystem->evictColdestModArchive();
-		if (!evicted)
-			theEvictionExhausted.store(true);
-	}
-	else if (cur < (CNC_MEMORY_BUDGET_BYTES * 4 / 5) && theEvictionExhausted.load())
-	{
-		theEvictionExhausted.store(false);
-	}
-#endif
 	return p;
 }
 
@@ -140,12 +110,6 @@ void *DynamicMemoryAllocator::allocateBytesImplementation(Int numBytes)
 */
 void DynamicMemoryAllocator::freeBytes(void* pBlockPtr)
 {
-#if defined(__ANDROID__)
-	// GeneralsX @feature Claude 10/07/2026 Task 7: decrement budget. libc free() takes no
-	// size, so use malloc_usable_size (bionic) to recover the block's allocated size.
-	if (pBlockPtr != nullptr)
-		theCurrentBudgetBytes -= (long)malloc_usable_size(pBlockPtr);
-#endif
 	free(pBlockPtr);
 }
 
@@ -195,7 +159,7 @@ void initMemoryManager()
 		DEBUG_LOG(("*** Initialized the Null Memory Manager"));
 #if defined(__ANDROID__)
 		// GeneralsX @feature Claude 10/07/2026 Task 7: start the telemetry sampler
-		// (detached; logs RSS/fd/budget every ~30s) + an initial sample.
+		// (detached; logs RSS/fd every ~30s) + an initial sample.
 		pthread_t _telemetryThread;
 		pthread_create(&_telemetryThread, nullptr, telemetrySamplerThread, nullptr);
 		pthread_detach(_telemetryThread);
