@@ -121,14 +121,42 @@ static void androidLooseDirListing(const char *root, const char *relDir, const c
 	if (root == nullptr || root[0] == '\0' || relDir == nullptr || relDir[0] == '\0')
 		return;
 
+	// GeneralsX @bugfix OmO 23/11/2026 Normalize the logical prefix once. Callers pass the scan
+	// directory with a trailing separator ("Data\\INI\\Object\", "." for a root scan), so
+	// composing "relDir/name" emitted keys like "Data/INI/Object//name.ini" and "./name.big".
+	// INI::loadDirectory classifies those as subdirectory files, so every loose INI was parsed
+	// after all archived ones and a GameData loose INI was listed (and parsed) twice: once by
+	// the cwd directory_iterator and once here. One canonical spelling per file fixes both.
+	char cleanRel[PATH_MAX];
+	size_t rl = 0;
+	for (const char *p = relDir; *p != '\0' && rl < sizeof(cleanRel) - 1; ++p)
+	{
+		char c = (*p == '\\') ? '/' : *p;
+		if (c == '/' && (rl == 0 || cleanRel[rl - 1] == '/'))
+			continue;
+		cleanRel[rl++] = c;
+	}
+	while (rl > 0 && cleanRel[rl - 1] == '/')
+		--rl;
+	if (rl == 1 && cleanRel[0] == '.')
+		rl = 0;
+	cleanRel[rl] = '\0';
+
 	char probe[PATH_MAX];
-	const int len = std::snprintf(probe, sizeof(probe), "%s/%s", root, relDir);
+	const int len = (rl == 0)
+		? std::snprintf(probe, sizeof(probe), "%s", root)
+		: std::snprintf(probe, sizeof(probe), "%s/%s", root, cleanRel);
 	if (len < 0 || static_cast<size_t>(len) >= sizeof(probe))
 		return;
 
 	DIR *dir = ::opendir(probe);
 	if (dir == nullptr)
 		return;
+
+	// GeneralsX @bugfix OmO 23/11/2026 Keep the exact extension spelling ahead of a case twin
+	// (Twin.ini vs Twin.INI) instead of letting readdir order decide which one survives the
+	// set, the same rule the directory_iterator pass below applies.
+	FilenameList caseVariants;
 
 	struct dirent *ent;
 	while ((ent = ::readdir(dir)) != nullptr)
@@ -147,10 +175,18 @@ static void androidLooseDirListing(const char *root, const char *relDir, const c
 
 		if (S_ISDIR(st.st_mode))
 		{
+			// GeneralsX @tweak OmO 23/11/2026 Do not descend into a top-level "Mods" folder. A
+			// listing of the game data root would otherwise stat every installed mod's loose tree
+			// on every directory load; the mod sweep itself scans the absolute mod directory, so
+			// no mod content is hidden by this.
+			if (rl == 0 && std::strcmp(ent->d_name, "Mods") == 0)
+				continue;
 			if (searchSubdirectories)
 			{
 				char subRel[PATH_MAX];
-				const int slen = std::snprintf(subRel, sizeof(subRel), "%s/%s", relDir, ent->d_name);
+				const int slen = (rl == 0)
+					? std::snprintf(subRel, sizeof(subRel), "%s", ent->d_name)
+					: std::snprintf(subRel, sizeof(subRel), "%s/%s", cleanRel, ent->d_name);
 				if (slen < 0 || static_cast<size_t>(slen) >= sizeof(subRel))
 					continue;
 				androidLooseDirListing(root, subRel, searchExt, filenameList, searchSubdirectories);
@@ -163,15 +199,35 @@ static void androidLooseDirListing(const char *root, const char *relDir, const c
 			const char *dot = std::strrchr(ent->d_name, '.');
 			if (dot == nullptr || strcasecmp(dot, searchExt) != 0)
 				continue;
+			if (std::strcmp(dot, searchExt) != 0)
+			{
+				// Case twin of the exact spelling; admitted only if the exact one is absent.
+				char variant[PATH_MAX];
+				const int vlen = (rl == 0)
+					? std::snprintf(variant, sizeof(variant), "%s", ent->d_name)
+					: std::snprintf(variant, sizeof(variant), "%s/%s", cleanRel, ent->d_name);
+				if (vlen < 0 || static_cast<size_t>(vlen) >= sizeof(variant))
+					continue;
+				caseVariants.insert(AsciiString(variant));
+				continue;
+			}
 		}
 
 		// Emit the logical path (relative to the probed root) so INI::loadDirectory strips the
 		// directory prefix the same way it does for archive-sourced entries.
 		char logical[PATH_MAX];
-		const int llen = std::snprintf(logical, sizeof(logical), "%s/%s", relDir, ent->d_name);
+		const int llen = (rl == 0)
+			? std::snprintf(logical, sizeof(logical), "%s", ent->d_name)
+			: std::snprintf(logical, sizeof(logical), "%s/%s", cleanRel, ent->d_name);
 		if (llen < 0 || static_cast<size_t>(llen) >= sizeof(logical))
 			continue;
 		filenameList.insert(AsciiString(logical));
+	}
+
+	for (FilenameListIter variant = caseVariants.begin(); variant != caseVariants.end(); ++variant)
+	{
+		if (filenameList.find(*variant) == filenameList.end())
+			filenameList.insert(*variant);
 	}
 
 	::closedir(dir);
@@ -569,17 +625,31 @@ void StdLocalFileSystem::getFileListInDirectory(const AsciiString& currentDirect
 			std::string filenameStr = iter->path().filename().string();
 			if(iter->is_directory() &&
 				(strcmp(filenameStr.c_str(), ".") != 0 && strcmp(filenameStr.c_str(), "..") != 0)) {
-				AsciiString tempsearchstr(filenameStr.c_str());
 
-				// recursively add files in subdirectories if required.
-				// Known limitation, left as is on purpose (see android.md section 11.2): only the
-				// subdirectory's name is passed, so the lookup is re-based on the working directory
-				// one level below the scan root. For a mod directory that is the first level (archives
-				// in a subfolder of the mod folder are never mounted); for the retail root it is the
-				// second. The Win32 file system composes parent + name here, but doing the same would
-				// make the retail scan and every INI directory load walk their full depth, which
-				// needs a device measurement first.
-				getFileListInDirectory(tempsearchstr, originalDirectory, searchName, filenameList, searchSubdirectories);
+				// GeneralsX @tweak OmO 23/11/2026 A scan of the game data root must not descend into
+				// "Mods": that re-walks every installed mod's loose tree on every directory load.
+				// The mod sweep itself passes the absolute mod directory, so no mod content is
+				// hidden by this.
+				if (!(fixedDirectory == "." && filenameStr == "Mods")) {
+					// GeneralsX @bugfix OmO 23/11/2026 Compose the parent into the recursive scan.
+					// Only the entry name used to be passed, so each level re-based the lookup on
+					// the working directory: a scan of "." lost everything below the first
+					// subdirectory level, an INI directory load lost everything below the second,
+					// and a mod directory whose name matched a folder of the game data (a mod at
+					// "GameData/Mods") re-based the scan onto that folder and listed itself without
+					// end. The full path keeps every recursion strictly deeper than the scan root;
+					// the separator guard keeps it single (INI passes the directory with a trailing
+					// separator, and a doubled one would show up in every listed name).
+					std::string subSearch = fixedDirectory;
+					if (subSearch.empty() || (subSearch.back() != '/' && subSearch.back() != '\\')) {
+						subSearch += '/';
+					}
+					subSearch += filenameStr;
+					AsciiString tempsearchstr(subSearch.c_str());
+
+					// recursively add files in subdirectories if required.
+					getFileListInDirectory(tempsearchstr, AsciiString::TheEmptyString, searchName, filenameList, searchSubdirectories);
+				}
 			}
 
 			iter++;
