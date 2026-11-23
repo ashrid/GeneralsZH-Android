@@ -944,3 +944,205 @@ fatal-signal, or INI-field failure. `android_fallback_test` covers fallback disc
 the public LocalFileSystem-over-ArchiveFileSystem precedence contract.
 
 The green Mods button and mod content were not physically inspected, see the [Android loose-mod fallback handoff](docs/WORKDIR/support/ANDROID_LOOSE_MOD_FALLBACK.md) for the source-backed contract and safe retest steps.
+
+## 11. Cross-Fork Audit and Ported Fixes (2026-11-22)
+
+Compared this fork with `tarek369/GeneralsZH-Android` (the parent),
+`l3ad3r1/GeneralsZH-Android` and `MYSOREZ/GeneralsZH-Android-Port`. Evidence and per-item
+verdicts: `docs/WORKDIR/support/ANDROID_UPSTREAM_COMPARISON_2026-11-22.md` (item IDs below
+are that report's). Execution plan:
+`docs/WORKDIR/planning/PLAN-023_ANDROID_UPSTREAM_SELECTIVE_SYNC.md`. The fixes in 11.1
+were applied on 2026-11-22 and corrected on 2026-11-23, after two review rounds: five
+reviewers first, then a red team and a blue team on four models. None of the fixes has been
+run on a device.
+
+Shared or Android-only: only the unknown-command leniency and the INI failure logging sit
+inside `#if defined(__ANDROID__)`. Everything else is in code that Linux, macOS and Android
+build alike, and the Windows presets build the directory scanner too. The non-Android builds
+were not built here.
+
+### 11.1 Ported on 2026-11-22, corrected on 2026-11-23
+
+Mods and files:
+
+- **A1, tree-buffer guards.** `W3DTreeBuffer::unitMoved`, `pushAsideTree` and
+  `updateTreePosition` bound-check `treeType` against `m_numTreeTypes` and null-check
+  `m_data`. Code ported unchanged from `tarek369@ed857fae6`, which closed its issue #8 (a
+  SIGSEGV, fault 0x20, when a garrisoned unit dies); comments re-tagged. Client-side render
+  code only.
+- **A7, file extensions.** `StdLocalFileSystem::getFileListInDirectory` matches the extension
+  case-insensitively through `GeneralsX_HasExtensionNoCase`
+  (`Common/GeneralsXArchiveFilter.h`), next to the exact compare. Scope: every mask of every
+  build that uses the file (Linux, macOS, Android and the win32 presets that build it), so
+  `*.ini` finds `FOO.INI` and `*.big` finds `TerrainZH.BIG`, as `FindFirstFile` always did
+  on Windows. The exact compare runs first, so empty masks behave as before. If a directory
+  holds two files that differ only in the extension's case, the exact spelling is kept and
+  the variant dropped: case variants are collected during the pass and added afterwards,
+  and the list is a set that ignores case. The code uses `path::string()`; `path::c_str()`
+  is `wchar_t*` on Windows (AGENTS.md gotcha 9). From `MYSOREZ@7ff39097`.
+- **C1, `.gib` mods.** `ArchiveFileSystem::loadMods` loads `*.gib` after `*.big` from the
+  selected mod directory. `.gib` is the BIGF container under the extension that GenLauncher
+  mods use so the retail game does not auto-load them (Rise of the Reds). A later mount
+  replaces an earlier file of the same name. Among the `.gib` archives GenLauncher's rule
+  applies: more leading `!` marks means higher priority, so plain names mount first, then
+  one mark, two, and so on (`StdBIGFileSystem::loadBigFilesFromDirectory`). The mod's `.big`
+  archives keep the ascending name order this fork always used, where a plainer name wins
+  over a `!`-prefixed one. Loading `.gib` follows `l3ad3r1@cbed49109`; the priority order
+  is this fork's.
+- **C1, archive log lines.** A sweep for the selected mod writes one line to stderr, for
+  example `[gxbig] mod archives mounted for *.gib: core.gib !patch.gib (+2 more)` (the
+  first twelve names). An archive that cannot be opened is named on its own line,
+  `[gxbig] FAILED TO OPEN archive: <path>`, in any sweep including retail. A mod directory
+  that mounts nothing is named once, `[gxbig] mod directory mounted no archives: <path>`;
+  a mod made of loose files only prints that line too, which is correct. Retail discovery
+  is not listed. Shape follows `MYSOREZ@7ff39097`.
+- **A2, INI error double free.** `INIException` now deep-copies, and `GameEngine::init` and
+  `execute` catch it by const reference, in the Zero Hour engine and, as a backport, in the
+  Generals base engine (which is not built on this machine). Before, the copy and the
+  original both freed the message while an INI error was being reported. From
+  `MYSOREZ@082983fe`.
+- **A3, INI error reporting (gotcha 6).** An `INIException` raised by a field parser passes
+  through `INI::load` and `INI::initFromINIMulti` unchanged instead of being replaced by
+  the block's first line or the field name; this also keeps the message of a nested parser
+  such as `parsePrerequisites`. The INI status codes now belong to a named enum,
+  `INIErrorCode` in `INI.h`, all equal to `ERROR_BAD_INI`. On Android the handlers catch
+  `INIErrorCode` and `ErrorCode` separately and log the block or field name from a stable
+  copy plus the line the parser had reached. The lines go to logcat through the existing
+  `GX_INI_LOG` macro, for example
+  `INI FIELD FAILED (INI status code): file=... line=... field=... code=0xdead0006`; they
+  are not in `generals-stderr.log`. The line buffer itself is not logged where a token was
+  expected: tokenisation has already cut it. Why the enum is named: an unnamed enum's type
+  identity depends on how each compiler names anonymous types, and a typed catch of it
+  worked on the Android toolchain but not under GCC on the host. Shape follows
+  `MYSOREZ@082983fe` and `@e27f2b22`.
+- **A4, unknown command tokens.** On Android `CommandButton::parseCommand` maps an unknown
+  `Command` value to `GUI_COMMAND_NONE`, and `ControlBar::processCommandUI` returns early
+  for such a button, so it is inert: without that early return a button with
+  `SINGLE_USE_COMMAND` would still mark the object's single-use command as used, and one
+  with `COMMAND_OPTION_NEED_TARGET` would still arm a cursor mode. The first forty unknown
+  tokens are named on stderr as
+  `[gxini] CommandButton: unknown Command '<token>' ignored (file, line)`. One token from a
+  mod built against another engine build no longer ends the session over a single button.
+  Android-only by the owner's decision (AGENTS.md gotcha 10): other platforms keep the
+  retail fail-fast behaviour, so INIs that retail rejects load differently per platform.
+  Retail INIs contain no unknown token. Shape follows `MYSOREZ@fb5dbd2f`.
+
+Textures and text:
+
+- **C2, DXT2, DXT3 and DXT4 decode.** `DDSFileClass::Get_4x4_Block` and `Get_Pixel` decode
+  DXT2 and DXT3 (explicit 4-bit alpha plus a four-colour DXT1 block) and DXT4 (the DXT5
+  layout; its premultiplied colour is not undone). Before, a DXT3 texture reached the GPU as
+  an all-zero, black surface on any device that cannot sample DXT natively; Rise of the Reds
+  buildings were the reported case. The Adreno GPUs this port is tested on are expected to
+  sample DXT natively and so not to reach this path (inferred, not measured). Code ported
+  line for line from `l3ad3r1@c9f9e2b1c` (its `ddsfile.cpp` hunk only; comments rewritten;
+  the texel-readback probe of that commit is not taken). Two reviewers compared the decoder
+  with independent ones on random blocks: alpha exact, colour within the 565 expansion error.
+- **DDS file name guard.** The `DDSFileClass` constructor rewrote the last three characters
+  of the name it was given, before any file was opened; for a name shorter than three
+  characters that wrote before the start of its buffer. It now rewrites only a real
+  extension (a dot and three letters at the end). Pre-existing; found while removing the
+  texture probe below.
+- **E1, texture aspect ratio.** `TextureLoader::Validate_Texture_Size` asks
+  `D3DCAPS8::MaxTextureAspectRatio` instead of assuming 1:8. This fork's DXVK reports 8192,
+  so on Android the padding is effectively gone for every texture. Upstream's case: the 1:16
+  binary stream textures of Lotus and Patriot. TheSuperHackers PR #2788.
+- **Missing-texture diagnostic.** A texture whose load could not begin gets the magenta
+  placeholder and logs `[gxmiss] magenta substituted (load could not begin): <file>` to
+  stderr, which is `generals-stderr.log` on Android. It is counted only once the placeholder
+  exists, and the file is not probed for a reason: an earlier version reopened it through the
+  DDS reader on the render thread, for every failure, and reached the constructor bug above.
+  Names are capped at 40; a running count follows on a widening interval. Placeholder
+  surfaces (`_Create_Missing_Surface`) are not reported. Adapted from
+  `MYSOREZ@949d2dba` and `@d09fc785`: their thumbnail sites are unreachable in this engine
+  (the game switches texture thumbnails off in `W3DDisplay::init`), their file-loader
+  overload has no caller, and their early "no .dds" reason fired for textures that then
+  loaded from `.tga`. This is a permanent diagnostic under AGENTS.md gotcha 7.
+- **A5, glyph raster clamp.** `Store_Freetype_Char` skips rows and columns that would land
+  outside the glyph's own cell in the font atlas buffer. From `MYSOREZ@6a51aca3`: the clamp
+  only, without its trace probes and without its unreachable lower-bound checks (the offsets
+  are clamped to zero just above). A reviewer's harness wrote 86,730 glyph boxes through
+  the loop: none outside the cell, where the old loop had 27,722.
+- **A6, sorting renderer.** Translucent draws are split into chunks of at most 65535 indices
+  instead of crashing past the 16-bit index limit. Upstream's case: a heavy scene with
+  particles and transparent geometry. TheSuperHackers PR #2783. Only the index half of the
+  limit is gone; see 11.2.
+
+Tests:
+
+- `tests/archive_filter_test.cpp`: ten cases pin the extension test, among them the
+  separator handling and the single leading dot of the mask, which the first version left
+  unpinned.
+- `tests/ini_exception_test.cpp` (new target `ini_exception_test`) locks the deep copy,
+  including the by-value catch that used to double-free. The double-free cases fail without
+  a sanitizer as well (glibc aborts); build it with `-fsanitize=address` to catch a leak
+  too.
+- `tests/archive_wiring_test.cpp` expects two mod scans, `*.big` then `*.gib`, both with
+  `retailScan=FALSE`. The `.gib` change had broken its one-scan assertion; the first review
+  found that.
+
+Evidence (2026-11-23):
+
+- `cmake --build build/android-vulkan --target z_generals`: exit 0. The `INI.h` change forced
+  a rebuild of the precompiled header and every user of it: 696 translation units, all
+  libraries and `libmain.so` relinked.
+- `archive_filter_test`, built on the host with g++ and `-D__ANDROID__`: 10 cases, 38
+  assertions, all pass. `ini_exception_test`, with `-fsanitize=address,undefined`: 4 cases,
+  14 assertions, all pass.
+- The named `INIErrorCode` is caught across translation units by host g++ 13 and clang 18,
+  in a two-file test where the unnamed enum was not caught under g++.
+- Both forms of the extension string were compiled with x86_64 and i686 MinGW: `path::c_str()`
+  fails, `path::string()` compiles.
+- A reviewer built and ran `archive_wiring_test` on this host with cached libraries: 12 of 12
+  assertions pass.
+- Not run: the engine-linked host tests in their real environment (the
+  `generalsx/linux-builder` image is gone; on this host GCC 13 hits an internal compiler
+  error in a CompatLib header and clang 18 rejects `WWLib/stringex.h`), the Generals base
+  engine, and any device run (no device attached).
+
+To check on device: activate a `.gib` mod and look for the line
+`[gxbig] mod archives mounted for *.gib:` in `generals-stderr.log`, then for the mod's
+content; load a mod with a broken INI line and read the `INI FIELD FAILED (INI status code)`
+line in logcat (`adb logcat -s GeneralsX:V`), with no Scudo abort; load a mod with an
+unknown command token and look for the `[gxini]` line, then check the button does nothing;
+look for `[gxmiss]` lines with the file named when a texture is really missing; confirm menu
+and HUD text still render; play a skirmish with heavy particles; compare the Lotus and
+Patriot binary stream effects.
+
+### 11.2 Confirmed and still open
+
+- `OpenALAudioManager::pauseAudio` stops samples instead of pausing them (B1). The audio
+  items wait until the uncommitted OpenAL work is committed.
+- `SDL3Main.cpp` sets neither `SDL_HINT_MOUSE_TOUCH_EVENTS` nor
+  `SDL_HINT_ANDROID_TRAP_BACK_BUTTON`, edge scrolling is not gated on a real mouse (D1, D2),
+  and a right-click scroll stays latched when a higher-priority translator consumes the
+  click (D3). A physical mouse has never been tested on device; trapping BACK is a
+  user-facing decision.
+- Archives in subfolders of a mod folder are still not mounted (C3). The recursive listing in
+  `getFileListInDirectory` passes only the subdirectory's name, so the lookup is re-based on
+  the working directory one level below the scan root: for a mod directory at the first
+  level, for the retail root at the second. The Win32 file system composes parent plus name.
+  Doing the same would make the retail scan and every INI directory load walk their full
+  depth (the MYSOREZ fix, `ed7d5cb8`, needed a depth filter for that), so it waits for a
+  device measurement.
+- A mod's `.big` archives keep ascending name order, so a `!`-prefixed `.big` still loses to
+  a plainer name. Left alone so that nothing changes for mods already verified on the
+  tablets; check it against a real mod before changing.
+- The vertex half of the sorting renderer limit is open. `DynamicVBAccessClass` takes its
+  vertex count as an unsigned short (`dx8vertexbuffer.h`), so more than 65535 overlapping
+  translucent vertices still overflow the vertex copy in
+  `SortingRendererClass::Flush_Sorting_Pool`. Upstream PR #2783 does not cover it.
+- The texture reduction fixes (TheSuperHackers PRs #2789 and #2814, item E2) do not apply to
+  our `textureloader.cpp`: 4 of 13 and 9 of 14 hunks fail. They need a manual merge and a
+  visual comparison at each texture quality level.
+- Laying out glyphs by their advance (E3) changes every text label and needs a visual check.
+- `StdBIGFileSystem::openArchiveFile` leaks the archive object on its early error returns.
+  Pre-existing; the looser extension matching makes those returns a little easier to reach.
+
+Cross-confirmation: MYSOREZ independently reproduced the SDL storage-path double free, runs
+with the memory pool off as this fork does, and fixed the new-sample reference count that
+this fork's uncommitted work fixes.
+
+Still open upstream: the parent's v0.4 has an intermittent `DxvkResourceAllocationPool`
+free-list corruption and a launch crash on Mali-G610 (its issue #15). This fork has not been
+tested on Mali.
