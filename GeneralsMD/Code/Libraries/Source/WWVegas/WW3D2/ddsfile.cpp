@@ -57,10 +57,15 @@ DDSFileClass::DDSFileClass(const char* name,unsigned reduction_factor)
 {
 	strlcpy(Name,name,sizeof(Name));
 	// The name could be given in .tga or .dds format, so ensure we're opening .dds...
+	// GeneralsX @bugfix OmO 23/11/2026 Only rewrite a real extension. The three writes assumed a
+	// name of at least four characters ending in a dot and three letters; a shorter name wrote
+	// before the start of Name.
 	int len=strlen(Name);
-	Name[len-3]='d';
-	Name[len-2]='d';
-	Name[len-1]='s';
+	if (len >= 4 && Name[len-4]=='.') {
+		Name[len-3]='d';
+		Name[len-2]='d';
+		Name[len-1]='s';
+	}
 
 	file_auto_ptr file(_TheFileFactory,Name);
 	if (!file->Is_Available())
