@@ -1960,11 +1960,29 @@ FontCharsClass::Store_Freetype_Char (WCHAR ch)
 	//
 	//	Copy FreeType bitmap to our buffer (convert 8-bit gray → 16-bit format)
 	//
+	// GeneralsX @bugfix OmO 22/11/2026 Keep every write inside this glyph's own
+	// cell. x_offset and y_offset are only clamped to >= 0 above, never to the
+	// region reserved for the glyph (char_width * CharHeight uint16s carved out of
+	// the fixed FontCharsBuffer). A glyph whose bitmap overshoots the font's
+	// nominal ascent or height, plausible for a large bold display font, wrote
+	// past its slice and silently corrupted the next glyph, or memory beyond the
+	// buffer for the last glyph in a block. Skip rows and columns that would land
+	// outside the cell. The lower bound needs no check: x_offset and y_offset are
+	// clamped to >= 0 just above.
+	// Ported from MYSOREZ/GeneralsZH-Android-Port@6a51aca3 (the clamp only; the trace
+	// probes of that commit are not taken, and its unreachable lower-bound checks are dropped).
 	for ( unsigned int row = 0; row < glyph->bitmap.rows; row++ ) {
+		const int dst_row = y_offset + static_cast<int>(row);
+		if ( dst_row >= CharHeight )
+			continue;
+
 		int src_index = row * glyph->bitmap.pitch;
-		int dst_index = (y_offset + row) * char_width;
+		int dst_index = dst_row * static_cast<int>(char_width);
 
 		for ( unsigned int col = 0; col < glyph->bitmap.width; col++ ) {
+			const int dst_col = x_offset + static_cast<int>(col);
+			if ( dst_col >= static_cast<int>(char_width) )
+				continue;
 			//
 			//	Get 8-bit grayscale pixel
 			//
@@ -1980,7 +1998,7 @@ FontCharsClass::Store_Freetype_Char (WCHAR ch)
 			//	SAME FORMAT AS GDI IMPLEMENTATION
 			//
 			uint8 alpha_value = (pixel_value >> 4) & 0xF;
-			curr_buffer_p[dst_index + x_offset + col] = pixel_color | (alpha_value << 12);
+			curr_buffer_p[dst_index + dst_col] = pixel_color | (alpha_value << 12);
 		}
 	}
 
